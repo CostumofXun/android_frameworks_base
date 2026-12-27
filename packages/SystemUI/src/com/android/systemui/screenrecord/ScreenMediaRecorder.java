@@ -302,30 +302,46 @@ public class ScreenMediaRecorder {
             throws IOException {
         String videoType = mHEVC ? MediaFormat.MIMETYPE_VIDEO_HEVC : MediaFormat.MIMETYPE_VIDEO_AVC;
 
-        // Get max size from the decoder, to ensure recordings will be playable on device
+        // Get max size from decoder (playable on device) and encoder (recordable on device)
         MediaCodec decoder = MediaCodec.createDecoderByType(videoType);
         MediaCodecInfo.VideoCapabilities vc = decoder.getCodecInfo().getCapabilitiesForType(
                         videoType)
                 .getVideoCapabilities();
         decoder.release();
 
+        MediaCodecInfo.VideoCapabilities encVc = null;
+        try {
+            MediaCodec encoder = MediaCodec.createEncoderByType(videoType);
+            encVc = encoder.getCodecInfo().getCapabilitiesForType(videoType)
+                    .getVideoCapabilities();
+            encoder.release();
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "Unable to query encoder capabilities for " + videoType, e);
+        }
+
+        int widthAlign = vc.getWidthAlignment();
+        int heightAlign = vc.getHeightAlignment();
+        if (encVc != null) {
+            widthAlign = lcm(widthAlign, encVc.getWidthAlignment());
+            heightAlign = lcm(heightAlign, encVc.getHeightAlignment());
+        }
+
         // Check if we can support screen size as-is
         int width = vc.getSupportedWidths().getUpper();
         int height = vc.getSupportedHeights().getUpper();
+        if (encVc != null) {
+            width = Math.min(width, encVc.getSupportedWidths().getUpper());
+            height = Math.min(height, encVc.getSupportedHeights().getUpper());
+        }
 
-        int screenWidthAligned = screenWidth;
-        if (screenWidthAligned % vc.getWidthAlignment() != 0) {
-            screenWidthAligned -= (screenWidthAligned % vc.getWidthAlignment());
-        }
-        int screenHeightAligned = screenHeight;
-        if (screenHeightAligned % vc.getHeightAlignment() != 0) {
-            screenHeightAligned -= (screenHeightAligned % vc.getHeightAlignment());
-        }
+        int screenWidthAligned = alignDown(screenWidth, widthAlign);
+        int screenHeightAligned = alignDown(screenHeight, heightAlign);
 
         if (width >= screenWidthAligned && height >= screenHeightAligned
-                && vc.isSizeSupported(screenWidthAligned, screenHeightAligned)) {
+                && isSizeSupportedByCodecs(vc, encVc, screenWidthAligned, screenHeightAligned)) {
             // Desired size is supported, now get the rate
-            int maxRate = getSupportedFrameRateFor(vc, screenWidthAligned, screenHeightAligned);
+            int maxRate = getSupportedFrameRateFor(
+                    vc, encVc, screenWidthAligned, screenHeightAligned);
 
             if (maxRate < refreshRate) {
                 refreshRate = maxRate;
@@ -339,21 +355,67 @@ public class ScreenMediaRecorder {
             return parameters;
         }
 
-        // Otherwise, resize for max supported size
-        double scale = Math.min(((double) width / screenWidth),
-                ((double) height / screenHeight));
+        // Otherwise, resize for max supported size while respecting can-swap-width-height
+        // codecs where both supported width and height uppers equal the longer dimension.
+        double highScale = Math.min(1.0, Math.min(((double) width / screenWidth),
+                ((double) height / screenHeight)));
 
-        int scaledWidth = (int) (screenWidth * scale);
-        int scaledHeight = (int) (screenHeight * scale);
-        if (scaledWidth % vc.getWidthAlignment() != 0) {
-            scaledWidth -= (scaledWidth % vc.getWidthAlignment());
-        }
-        if (scaledHeight % vc.getHeightAlignment() != 0) {
-            scaledHeight -= (scaledHeight % vc.getHeightAlignment());
+        int scaledWidth = alignDown((int) (screenWidth * highScale), widthAlign);
+        int scaledHeight = alignDown((int) (screenHeight * highScale), heightAlign);
+
+        if (!isSizeSupportedByCodecs(vc, encVc, scaledWidth, scaledHeight)) {
+            double low = 0.0;
+            double high = highScale;
+            int bestWidth = 0;
+            int bestHeight = 0;
+            for (int i = 0; i < 24; i++) {
+                double mid = (low + high) / 2.0;
+                int candWidth = alignDown((int) (screenWidth * mid), widthAlign);
+                int candHeight = alignDown((int) (screenHeight * mid), heightAlign);
+                if (candWidth > 0 && candHeight > 0
+                        && isSizeSupportedByCodecs(vc, encVc, candWidth, candHeight)) {
+                    bestWidth = candWidth;
+                    bestHeight = candHeight;
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            if (bestWidth > 0 && bestHeight > 0) {
+                scaledWidth = bestWidth;
+                scaledHeight = bestHeight;
+            } else {
+                // Encoder caps failed; retry against decoder caps only before giving up.
+                if (encVc != null) {
+                    encVc = null;
+                    int decW = vc.getSupportedWidths().getUpper();
+                    int decH = vc.getSupportedHeights().getUpper();
+                    low = 0.0;
+                    high = Math.min(1.0, Math.min(((double) decW / screenWidth),
+                            ((double) decH / screenHeight)));
+                    for (int i = 0; i < 24; i++) {
+                        double mid = (low + high) / 2.0;
+                        int candWidth = alignDown((int) (screenWidth * mid), widthAlign);
+                        int candHeight = alignDown((int) (screenHeight * mid), heightAlign);
+                        if (candWidth > 0 && candHeight > 0
+                                && vc.isSizeSupported(candWidth, candHeight)) {
+                            bestWidth = candWidth;
+                            bestHeight = candHeight;
+                            low = mid;
+                        } else {
+                            high = mid;
+                        }
+                    }
+                    if (bestWidth > 0 && bestHeight > 0) {
+                        scaledWidth = bestWidth;
+                        scaledHeight = bestHeight;
+                    }
+                }
+            }
         }
 
         // Find max supported rate for size
-        int maxRate = getSupportedFrameRateFor(vc, scaledWidth, scaledHeight);
+        int maxRate = getSupportedFrameRateFor(vc, encVc, scaledWidth, scaledHeight);
         if (maxRate < refreshRate) {
             refreshRate = maxRate;
         }
@@ -365,6 +427,29 @@ public class ScreenMediaRecorder {
         );
         Log.d(TAG, "Resized to parameters: " + parameters);
         return parameters;
+    }
+
+    private static boolean isSizeSupportedByCodecs(MediaCodecInfo.VideoCapabilities decVc,
+            @Nullable MediaCodecInfo.VideoCapabilities encVc, int width, int height) {
+        return decVc.isSizeSupported(width, height)
+                && (encVc == null || encVc.isSizeSupported(width, height));
+    }
+
+    private static int alignDown(int value, int alignment) {
+        if (alignment <= 1) return value;
+        return value - (value % alignment);
+    }
+
+    private static int lcm(int a, int b) {
+        if (a <= 0) return b;
+        if (b <= 0) return a;
+        int x = a, y = b;
+        while (y != 0) {
+            int t = x % y;
+            x = y;
+            y = t;
+        }
+        return (a / x) * b;
     }
 
     /**
@@ -462,7 +547,8 @@ public class ScreenMediaRecorder {
             throws IOException, IllegalStateException {
         Log.d(TAG, itemUri.toString());
         ContentResolver resolver = mContext.getContentResolver();
-        if (mAudioSource == MIC_AND_INTERNAL || mAudioSource == INTERNAL) {
+        if ((mAudioSource == MIC_AND_INTERNAL || mAudioSource == INTERNAL)
+                && mTempAudioFile != null && mTempVideoFile != null) {
             try {
                 Log.d(TAG, "muxing recording");
                 File file = File.createTempFile("temp", ".mp4",
@@ -525,10 +611,16 @@ public class ScreenMediaRecorder {
      *
      * @return frame rate that is supported by the codec and adjusted for the screen recording.
      */
-    private int getSupportedFrameRateFor(MediaCodecInfo.VideoCapabilities vc, int width,
+    private int getSupportedFrameRateFor(MediaCodecInfo.VideoCapabilities vc,
+            @Nullable MediaCodecInfo.VideoCapabilities encVc, int width,
             int height) {
         int maxRate = vc.getSupportedFrameRatesFor(width,
                 height).getUpper().intValue() / 2;
+        if (encVc != null && encVc.isSizeSupported(width, height)) {
+            int encMaxRate = encVc.getSupportedFrameRatesFor(width,
+                    height).getUpper().intValue() / 2;
+            maxRate = Math.min(maxRate, encMaxRate);
+        }
         // hard cap refresh rate at VIDEO_FRAME_RATE anyway
         return Math.min(maxRate, VIDEO_FRAME_RATE);
     }

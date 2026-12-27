@@ -122,12 +122,12 @@ open class ScreenRecordingService : ComponentService() {
         return super.onUnbind(intent)
     }
 
-    private fun RecordingContext.startRecording() {
+    private fun RecordingContext.startRecording(): Boolean {
         screenRecordingPreferenceRepository.setShouldShowTaps(shouldShowTaps)
         if (shouldShowSeconds) {
             screenRecordingPreferenceRepository.setShouldShowSeconds(shouldShowSeconds)
         }
-        try {
+        return try {
             Log.d(tag, "Starting screen recording user=$userId $this")
             val notification = notificationInteractor.createRecordingNotification(audioSource)
             if (Flags.screenRecordingServiceFix()) {
@@ -138,6 +138,7 @@ open class ScreenRecordingService : ComponentService() {
                 val notificationManager = getSystemService(NotificationManager::class.java)
                 notificationManager?.notify(null, notificationId, notification)
             }
+            true
         } catch (e: Exception) {
             screenRecordingPreferenceRepository.maybeRestoreSetting()
             Log.e(tag, "Error starting screen recording", e)
@@ -147,6 +148,7 @@ open class ScreenRecordingService : ComponentService() {
                 stopForeground(STOP_FOREGROUND_DETACH)
             }
             stopSelf()
+            false
         }
     }
 
@@ -254,8 +256,9 @@ open class ScreenRecordingService : ComponentService() {
                             parameters.hevc,
                         ),
                 )
-            context.startRecording()
-            recordingContext = context
+            if (context.startRecording()) {
+                recordingContext = context
+            }
         }
     }
 
