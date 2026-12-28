@@ -96,6 +96,30 @@
         android:layout_weight="1"/>
 
     <ImageButton
+        android:id="@+id/hangup_window"
+        android:layout_width="44dp"
+        android:layout_height="40dp"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="8dp"
+        android:layout_marginEnd="4dp"
+        android:contentDescription="Dock to edge"
+        android:src="@drawable/desktop_mode_header_ic_hangup"
+        android:scaleType="centerCrop"
+        android:gravity="end"/>
+
+    <ImageButton
+        android:id="@+id/pin_window"
+        android:layout_width="44dp"
+        android:layout_height="40dp"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="8dp"
+        android:layout_marginEnd="4dp"
+        android:contentDescription="Pin always on top"
+        android:src="@drawable/desktop_mode_header_ic_pin"
+        android:scaleType="centerCrop"
+        android:gravity="end"/>
+
+    <ImageButton
         android:id="@+id/minimize_window"
         android:layout_width="44dp"
         android:layout_height="40dp"

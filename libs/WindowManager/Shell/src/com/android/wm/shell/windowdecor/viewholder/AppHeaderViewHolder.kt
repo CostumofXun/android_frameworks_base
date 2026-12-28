@@ -131,6 +131,8 @@ class AppHeaderViewHolder(
         rootView.requireViewById(R.id.maximize_button_view)
     private val maximizeWindowButton: ImageButton = rootView.requireViewById(R.id.maximize_window)
     private val minimizeWindowButton: ImageButton = rootView.requireViewById(R.id.minimize_window)
+    private val pinWindowButton: ImageButton? = rootView.findViewById(R.id.pin_window)
+    private val hangUpWindowButton: ImageButton? = rootView.findViewById(R.id.hangup_window)
     private val appNameTextView: TextView = rootView.requireViewById(R.id.application_name)
     private val appIconImageView: ImageView = rootView.requireViewById(R.id.application_icon)
     private val expandMenuErrorImageView: ImageView =
@@ -179,6 +181,8 @@ class AppHeaderViewHolder(
             closeWindowButton.setOnTouchListener(onTouch)
             maximizeWindowButton.setOnTouchListener(onTouch)
             minimizeWindowButton.setOnTouchListener(onTouch)
+            pinWindowButton?.setOnTouchListener(onTouch)
+            hangUpWindowButton?.setOnTouchListener(onTouch)
             openMenuButton.setOnTouchListener(onTouch)
         } else {
             captionView.setOnTouchListener(gestureInterceptor)
@@ -186,6 +190,8 @@ class AppHeaderViewHolder(
             closeWindowButton.setOnTouchListener(gestureInterceptor)
             maximizeWindowButton.setOnTouchListener(gestureInterceptor)
             minimizeWindowButton.setOnTouchListener(gestureInterceptor)
+            pinWindowButton?.setOnTouchListener(gestureInterceptor)
+            hangUpWindowButton?.setOnTouchListener(gestureInterceptor)
             openMenuButton.setOnTouchListener(gestureInterceptor)
         }
 
@@ -208,6 +214,12 @@ class AppHeaderViewHolder(
         minimizeWindowButton.throttleFirstClicks(CLICK_DELAY) { v ->
             windowDecorationActions.onMinimize(currentTaskInfo)
         }
+        pinWindowButton?.throttleFirstClicks(CLICK_DELAY) { v ->
+            windowDecorationActions.onToggleAlwaysOnTop(currentTaskInfo)
+        }
+        hangUpWindowButton?.throttleFirstClicks(CLICK_DELAY) { v ->
+            windowDecorationActions.onHangUp(currentTaskInfo)
+        }
         openMenuButton.throttleFirstClicks(CLICK_DELAY) { v ->
             windowDecorationActions.onOpenHandleMenu(currentTaskInfo.taskId)
         }
@@ -219,7 +231,8 @@ class AppHeaderViewHolder(
 
         openMenuButton.layoutParams =
             openMenuButton.layoutParams.apply { height = dimensions.windowControlButtonHeight }
-        listOf(minimizeWindowButton, closeWindowButton).forEach { button ->
+        listOfNotNull(minimizeWindowButton, pinWindowButton, hangUpWindowButton, closeWindowButton)
+            .forEach { button ->
             button.layoutParams =
                 button.layoutParams.apply {
                     width = dimensions.windowControlButtonWidth
@@ -624,6 +637,33 @@ class AppHeaderViewHolder(
         }
         // Minimize button.
         minimizeWindowButton.apply {
+            imageTintList = colorStateList
+            background =
+                createBackgroundDrawable(
+                    color = foregroundColor,
+                    cornerRadius = dimensions.buttonCornerRadius,
+                    drawableInsets = dimensions.minimizeBackgroundInsets,
+                )
+        }
+        // Native always-on-top pin button (ground-truth state from WindowConfiguration).
+        val isPinnedAlwaysOnTop = taskInfo.configuration.windowConfiguration.isAlwaysOnTop
+        pinWindowButton?.apply {
+            imageTintList =
+                if (isPinnedAlwaysOnTop) {
+                    ColorStateList.valueOf(Color.parseColor("#38BDF8"))
+                } else {
+                    colorStateList
+                }
+            background =
+                createBackgroundDrawable(
+                    color = if (isPinnedAlwaysOnTop) Color.parseColor("#38BDF8") else foregroundColor,
+                    cornerRadius = dimensions.buttonCornerRadius,
+                    drawableInsets = dimensions.minimizeBackgroundInsets,
+                )
+            contentDescription = if (isPinnedAlwaysOnTop) "Unpin window" else "Pin always on top"
+        }
+        // Lightweight hang-up / edge dock button.
+        hangUpWindowButton?.apply {
             imageTintList = colorStateList
             background =
                 createBackgroundDrawable(

@@ -2193,6 +2193,35 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
         }
 
         @Override
+        public void onToggleAlwaysOnTop(@NonNull RunningTaskInfo taskInfo) {
+            final boolean currentlyPinned =
+                    taskInfo.configuration.windowConfiguration.isAlwaysOnTop();
+            final WindowContainerTransaction wct = new WindowContainerTransaction();
+            wct.setAlwaysOnTop(taskInfo.token, !currentlyPinned);
+            if (!currentlyPinned) {
+                wct.reorder(taskInfo.token, /* onTop= */ true);
+            }
+            mViewModel.mTaskOrganizer.applyTransaction(wct);
+        }
+
+        @Override
+        public void onHangUp(@NonNull RunningTaskInfo taskInfo) {
+            final String pkg = taskInfo.baseActivity != null
+                    ? taskInfo.baseActivity.getPackageName() : null;
+            if (pkg != null) {
+                final Intent intent = new Intent("com.libremobileos.sidebar.ACTION_HANG_UP_TASK")
+                        .setPackage("com.libremobileos.sidebar")
+                        .putExtra("taskId", taskInfo.taskId)
+                        .putExtra("packageName", pkg);
+                if (!mContext.getPackageManager().queryBroadcastReceivers(intent, 0).isEmpty()) {
+                    mContext.sendBroadcast(intent, android.Manifest.permission.INTERNAL_SYSTEM_WINDOW);
+                    return;
+                }
+            }
+            mDesktopTasksController.minimizeTask(taskInfo, MinimizeReason.MINIMIZE_BUTTON);
+        }
+
+        @Override
         public void onOpenIntent(int taskId, @NotNull Intent intent) {
             WdLog.logD(TAG, "Using DefaultWindowDecorationActions to open intent=%s for task=%d",
                     intent.toString(), taskId);

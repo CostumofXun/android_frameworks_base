@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ~ Copyright (C) 2026 CostumofXun
+  ~ SPDX-License-Identifier: Apache-2.0
+  -->
+<vector
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M200,120Q167,120 143.5,143.5Q120,167 120,200L120,760Q120,793 143.5,816.5Q167,840 200,840L760,840Q793,840 816.5,816.5Q840,793 840,760L840,200Q840,167 816.5,143.5Q793,120 760,120L200,120ZM200,200L760,200L760,760L200,760L200,200ZM520,360L700,360L700,600L520,600L520,360Z"/>
+</vector>

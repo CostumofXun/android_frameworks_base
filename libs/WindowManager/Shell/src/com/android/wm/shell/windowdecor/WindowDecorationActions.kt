@@ -114,10 +114,12 @@ interface WindowDecorationActions {
     /** Opens the handle menu. */
     fun onOpenHandleMenu(taskId: Int)
 
-    /**
-     * Opens an arbitrary Intent.
-     *
-     * @param intent to be launched
-     */
+    /** Opens an arbitrary Intent. */
     fun onOpenIntent(taskId: Int, intent: Intent)
+
+    /** Toggles native always-on-top pinning for a desktop/freeform task. */
+    fun onToggleAlwaysOnTop(taskInfo: RunningTaskInfo) {}
+
+    /** Docks a freeform task to a lightweight edge pill via Sidebar EdgeDockManager. */
+    fun onHangUp(taskInfo: RunningTaskInfo) {}
 }
