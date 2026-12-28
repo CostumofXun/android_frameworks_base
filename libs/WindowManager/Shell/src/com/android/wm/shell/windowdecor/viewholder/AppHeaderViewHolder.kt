@@ -1043,7 +1043,7 @@ class AppHeaderViewHolder(
         private const val LIGHT_THEME_UNFOCUSED_OPACITY = 166 // 65%
         private const val FOCUSED_OPACITY = 255
         private const val CLICK_DELAY: Long = 500
-        private const val WINDOW_CONTROLS_BUTTONS_COUNT = 3
+        private const val WINDOW_CONTROLS_BUTTONS_COUNT = 5
     }
 
     /** Factory for creating [AppHeaderViewHolder] instances. */

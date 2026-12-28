@@ -2194,18 +2194,17 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
 
         @Override
         public void onToggleAlwaysOnTop(@NonNull RunningTaskInfo taskInfo) {
-            final boolean currentlyPinned =
-                    taskInfo.configuration.windowConfiguration.isAlwaysOnTop();
-            final WindowContainerTransaction wct = new WindowContainerTransaction();
-            wct.setAlwaysOnTop(taskInfo.token, !currentlyPinned);
-            if (!currentlyPinned) {
-                wct.reorder(taskInfo.token, /* onTop= */ true);
-            }
-            mViewModel.mTaskOrganizer.applyTransaction(wct);
+            mDesktopTasksController.toggleTaskAlwaysOnTop(taskInfo);
         }
 
         @Override
         public void onHangUp(@NonNull RunningTaskInfo taskInfo) {
+            // TaskDisplayArea ignores moving an always-on-top root task to back, so unpin first.
+            if (taskInfo.configuration.windowConfiguration.isAlwaysOnTop()) {
+                final WindowContainerTransaction unpinWct = new WindowContainerTransaction();
+                unpinWct.setAlwaysOnTop(taskInfo.token, false);
+                mViewModel.mTaskOrganizer.applyTransaction(unpinWct);
+            }
             final String pkg = taskInfo.baseActivity != null
                     ? taskInfo.baseActivity.getPackageName() : null;
             if (pkg != null) {

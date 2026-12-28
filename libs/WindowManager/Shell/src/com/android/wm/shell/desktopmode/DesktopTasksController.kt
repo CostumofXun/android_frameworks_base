@@ -6867,6 +6867,57 @@ class DesktopTasksController(
         }
     }
 
+    /**
+     * Toggles native always-on-top pinning for a desktop/freeform task.
+     *
+     * TaskDisplayArea.getPriority() only promotes root tasks to the always-on-top layer (priority 1
+     * vs 0 for fullscreen apps and Desk roots). Tasks trapped inside a Desk root must be reparented
+     * to the display's TaskDisplayArea as standalone freeform root tasks so they actually float
+     * above fullscreen games/apps and Home. When unpinned while a desk is active, move back into it.
+     */
+    fun toggleTaskAlwaysOnTop(taskInfo: RunningTaskInfo) {
+        val displayId = taskInfo.displayId
+        val userId = taskInfo.userId
+        val repository = userRepositories.getProfile(userId)
+        val currentlyPinned = taskInfo.configuration.windowConfiguration.isAlwaysOnTop
+
+        if (!currentlyPinned) {
+            val sourceDeskId =
+                repository.getDeskIdForTask(taskInfo.taskId)
+                    ?: desksOrganizer.getDeskIdFromTaskInfo(taskInfo)
+            val wct = WindowContainerTransaction()
+            if (sourceDeskId != null) {
+                snapController.removeTaskIfTiled(displayId, taskInfo.taskId)
+                val tdaInfo = rootTaskDisplayAreaOrganizer.getDisplayAreaInfo(displayId)
+                if (tdaInfo != null) {
+                    wct.reparent(taskInfo.token, tdaInfo.token, /* onTop= */ true)
+                }
+                wct.setWindowingMode(taskInfo.token, WINDOWING_MODE_FREEFORM)
+                wct.setBounds(taskInfo.token, Rect(taskInfo.configuration.windowConfiguration.bounds))
+                repository.removeTaskFromDesk(sourceDeskId, taskInfo.taskId)
+            }
+            wct.setAlwaysOnTop(taskInfo.token, true)
+            wct.reorder(taskInfo.token, /* onTop= */ true)
+            shellTaskOrganizer.applyTransaction(wct)
+            return
+        }
+
+        val wct = WindowContainerTransaction()
+        wct.setAlwaysOnTop(taskInfo.token, false)
+        val activeDeskId = repository.getActiveDeskId(displayId)
+        if (activeDeskId != null && desksOrganizer.getDeskIdFromTaskInfo(taskInfo) == null) {
+            shellTaskOrganizer.applyTransaction(wct)
+            moveTaskToDesk(
+                taskId = taskInfo.taskId,
+                deskId = activeDeskId,
+                userId = userId,
+                transitionSource = DesktopModeTransitionSource.APP_HANDLE_MENU_BUTTON,
+            )
+            return
+        }
+        shellTaskOrganizer.applyTransaction(wct)
+    }
+
     /** Called when a task's info changes. */
     fun onTaskInfoChanged(taskInfo: RunningTaskInfo) {
         val repository = userRepositories.getProfile(taskInfo.userId)

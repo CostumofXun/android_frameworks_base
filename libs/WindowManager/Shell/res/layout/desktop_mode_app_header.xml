@@ -26,18 +26,18 @@
     <LinearLayout
         android:id="@+id/open_menu_button"
         android:layout_width="wrap_content"
-        android:layout_height="40dp"
+        android:layout_height="32dp"
         android:orientation="horizontal"
         android:clickable="true"
         android:focusable="true"
         android:contentDescription="@string/desktop_mode_header_chip_text"
-        android:layout_marginStart="12dp">
+        android:layout_marginStart="8dp">
         <ImageView
             android:id="@+id/application_icon"
             android:layout_width="@dimen/desktop_mode_caption_icon_radius"
             android:layout_height="@dimen/desktop_mode_caption_icon_radius"
             android:layout_gravity="center_vertical"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="4dp"
             android:clickable="false"
             android:focusable="false"
             android:scaleType="centerCrop"/>
@@ -46,13 +46,13 @@
             android:id="@+id/application_name"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:maxWidth="130dp"
-            android:textSize="14sp"
+            android:maxWidth="@dimen/desktop_mode_header_app_name_max_width"
+            android:textSize="12sp"
             android:fontFamily="@*android:string/config_headlineFontFamilyMedium"
-            android:lineHeight="20sp"
+            android:lineHeight="16sp"
             android:layout_gravity="center_vertical"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="6dp"
             android:singleLine="true"
             android:ellipsize="end"
             android:clickable="false"
@@ -75,8 +75,8 @@
 
         <ImageButton
             android:id="@+id/expand_menu_button"
-            android:layout_width="16dp"
-            android:layout_height="16dp"
+            android:layout_width="14dp"
+            android:layout_height="14dp"
             android:src="@drawable/ic_baseline_expand_more_16"
             android:background="@null"
             android:scaleType="fitCenter"
@@ -85,23 +85,23 @@
             android:screenReaderFocusable="false"
             android:importantForAccessibility="no"
             android:contentDescription="@null"
-            android:layout_marginHorizontal="8dp"
+            android:layout_marginHorizontal="4dp"
             android:layout_gravity="center_vertical"/>
     </LinearLayout>
 
     <View
         android:id="@+id/caption_handle"
         android:layout_width="wrap_content"
-        android:layout_height="40dp"
+        android:layout_height="32dp"
         android:layout_weight="1"/>
 
     <ImageButton
         android:id="@+id/hangup_window"
-        android:layout_width="44dp"
-        android:layout_height="40dp"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="8dp"
-        android:layout_marginEnd="4dp"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="6dp"
+        android:layout_marginEnd="2dp"
         android:contentDescription="Dock to edge"
         android:src="@drawable/desktop_mode_header_ic_hangup"
         android:scaleType="centerCrop"
@@ -109,11 +109,11 @@
 
     <ImageButton
         android:id="@+id/pin_window"
-        android:layout_width="44dp"
-        android:layout_height="40dp"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="8dp"
-        android:layout_marginEnd="4dp"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="6dp"
+        android:layout_marginEnd="2dp"
         android:contentDescription="Pin always on top"
         android:src="@drawable/desktop_mode_header_ic_pin"
         android:scaleType="centerCrop"
@@ -121,11 +121,11 @@
 
     <ImageButton
         android:id="@+id/minimize_window"
-        android:layout_width="44dp"
-        android:layout_height="40dp"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="8dp"
-        android:layout_marginEnd="8dp"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="6dp"
+        android:layout_marginEnd="2dp"
         android:contentDescription="@string/minimize_button_text"
         android:src="@drawable/desktop_mode_header_ic_minimize"
         android:scaleType="centerCrop"
@@ -134,20 +134,20 @@
     <com.android.wm.shell.windowdecor.MaximizeButtonView
         android:id="@+id/maximize_button_view"
         android:importantForAccessibility="no"
-        android:layout_width="44dp"
-        android:layout_height="40dp"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
         android:layout_gravity="end"
-        android:layout_marginEnd="8dp"
+        android:layout_marginEnd="2dp"
         android:clickable="true"
         android:focusable="true"/>
 
     <ImageButton
         android:id="@+id/close_window"
-        android:layout_width="44dp"
-        android:layout_height="40dp"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="8dp"
-        android:layout_marginEnd="8dp"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="6dp"
+        android:layout_marginEnd="6dp"
         android:contentDescription="@string/close_button_text"
         android:src="@drawable/desktop_mode_header_ic_close"
         android:scaleType="centerCrop"
