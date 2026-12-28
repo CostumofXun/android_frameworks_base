@@ -2199,12 +2199,6 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
 
         @Override
         public void onHangUp(@NonNull RunningTaskInfo taskInfo) {
-            // TaskDisplayArea ignores moving an always-on-top root task to back, so unpin first.
-            if (taskInfo.configuration.windowConfiguration.isAlwaysOnTop()) {
-                final WindowContainerTransaction unpinWct = new WindowContainerTransaction();
-                unpinWct.setAlwaysOnTop(taskInfo.token, false);
-                mViewModel.mTaskOrganizer.applyTransaction(unpinWct);
-            }
             final String pkg = taskInfo.baseActivity != null
                     ? taskInfo.baseActivity.getPackageName() : null;
             if (pkg != null) {
@@ -2214,10 +2208,9 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
                         .putExtra("packageName", pkg);
                 if (!mContext.getPackageManager().queryBroadcastReceivers(intent, 0).isEmpty()) {
                     mContext.sendBroadcast(intent, android.Manifest.permission.INTERNAL_SYSTEM_WINDOW);
-                    return;
                 }
             }
-            mDesktopTasksController.minimizeTask(taskInfo, MinimizeReason.MINIMIZE_BUTTON);
+            mDesktopTasksController.hangUpTask(taskInfo);
         }
 
         @Override

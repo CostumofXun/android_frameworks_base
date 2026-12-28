@@ -4327,6 +4327,10 @@ class DesktopTasksController(
             logV("skip keyguard is locked")
             return null
         }
+        if (task.configuration.windowConfiguration.isAlwaysOnTop) {
+            logV("handleFreeformTaskLaunch skip always-on-top pinned taskId=%d", task.taskId)
+            return null
+        }
         if (
             !userRepositories.getProfile(task.userId).isAnyDeskActive(task.displayId) &&
                 task.baseIntent?.getBooleanExtra(EXTRA_STANDALONE_FREEFORM, false) == true
@@ -4374,6 +4378,10 @@ class DesktopTasksController(
         enterReason: EnterReason,
         forceBringTaskToFront: Boolean = false,
     ): WindowContainerTransaction? {
+        if (task.configuration.windowConfiguration.isAlwaysOnTop) {
+            logV("handleFreeformTaskPlacement skip always-on-top pinned taskId=%d", task.taskId)
+            return null
+        }
         val userId = task.userId
         val repository = userRepositories.getProfile(userId)
         val anyDeskActive = repository.isAnyDeskActive(targetDisplayId)
@@ -5185,6 +5193,9 @@ class DesktopTasksController(
             willExitDesktop,
         )
         val tdaInfo = rootTaskDisplayAreaOrganizer.getDisplayAreaInfo(destinationDisplayId)!!
+        if (taskInfo.configuration.windowConfiguration.isAlwaysOnTop) {
+            wct.setAlwaysOnTop(taskInfo.token, false)
+        }
         if (!skipSetWindowingMode) {
             val tdaWindowingMode = tdaInfo.configuration.windowConfiguration.windowingMode
             val targetWindowingMode =
@@ -6898,7 +6909,7 @@ class DesktopTasksController(
             }
             wct.setAlwaysOnTop(taskInfo.token, true)
             wct.reorder(taskInfo.token, /* onTop= */ true)
-            shellTaskOrganizer.applyTransaction(wct)
+            transitions.startTransition(TRANSIT_CHANGE, wct, /* handler= */ null)
             return
         }
 
@@ -6906,16 +6917,32 @@ class DesktopTasksController(
         wct.setAlwaysOnTop(taskInfo.token, false)
         val activeDeskId = repository.getActiveDeskId(displayId)
         if (activeDeskId != null && desksOrganizer.getDeskIdFromTaskInfo(taskInfo) == null) {
-            shellTaskOrganizer.applyTransaction(wct)
-            moveTaskToDesk(
-                taskId = taskInfo.taskId,
-                deskId = activeDeskId,
-                userId = userId,
-                transitionSource = DesktopModeTransitionSource.APP_HANDLE_MENU_BUTTON,
-            )
+            desksOrganizer.moveTaskToDesk(wct, activeDeskId, taskInfo)
+            wct.setBounds(taskInfo.token, Rect(taskInfo.configuration.windowConfiguration.bounds))
+            wct.reorder(taskInfo.token, /* onTop= */ true)
+        }
+        transitions.startTransition(TRANSIT_CHANGE, wct, /* handler= */ null)
+    }
+
+    /**
+     * Hides a freeform/desktop task for edge hang-up:
+     * minimizes desk child tasks natively, or unpins and reorders standalone root tasks to back.
+     */
+    fun hangUpTask(taskInfo: RunningTaskInfo) {
+        val repository = userRepositories.getProfile(taskInfo.userId)
+        val deskId =
+            repository.getDeskIdForTask(taskInfo.taskId)
+                ?: desksOrganizer.getDeskIdFromTaskInfo(taskInfo)
+        if (deskId != null && !taskInfo.configuration.windowConfiguration.isAlwaysOnTop) {
+            minimizeTask(taskInfo, MinimizeReason.MINIMIZE_BUTTON)
             return
         }
-        shellTaskOrganizer.applyTransaction(wct)
+        val wct = WindowContainerTransaction()
+        if (taskInfo.configuration.windowConfiguration.isAlwaysOnTop) {
+            wct.setAlwaysOnTop(taskInfo.token, false)
+        }
+        wct.reorder(taskInfo.token, /* onTop= */ false)
+        transitions.startTransition(TRANSIT_TO_BACK, wct, /* handler= */ null)
     }
 
     /** Called when a task's info changes. */

@@ -663,6 +663,8 @@ public class TaskInfo {
                 && Objects.equals(shouldDockBigOverlays, that.shouldDockBigOverlays)
                 && Objects.equals(displayCutoutInsets, that.displayCutoutInsets)
                 && getWindowingMode() == that.getWindowingMode()
+                && configuration.windowConfiguration.isAlwaysOnTop()
+                    == that.configuration.windowConfiguration.isAlwaysOnTop()
                 && configuration.uiMode == that.configuration.uiMode
                 && configuration.assetsSeq == that.configuration.assetsSeq
                 && Objects.equals(taskDescription, that.taskDescription)

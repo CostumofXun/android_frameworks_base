@@ -419,7 +419,8 @@ class DesktopTaskChangeListener(
         taskInfo.isFreeform && !isTaskPinned(taskInfo)
 
     private fun isTaskPinned(taskInfo: RunningTaskInfo) =
-        pinnedController?.isPinned(taskInfo.taskId) ?: false
+        (pinnedController?.isPinned(taskInfo.taskId) ?: false) ||
+            taskInfo.configuration.windowConfiguration.isAlwaysOnTop
 
     @VisibleForTesting fun isTaskPerceptible(taskId: Int): Boolean = taskId in perceptibleTasks
 
