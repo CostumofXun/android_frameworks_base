@@ -74,4 +74,9 @@ oneway interface IDesktopTaskListener {
 
     /** Called when overview is showing and a new task appears in a desk. */
     void onTaskAppearingInDeskWithOverviewShowing(int taskId, int displayId, int deskId);
+
+    /**
+     * Called when a visible task in the active desk overlaps (or clears) the bottom taskbar strip.
+     */
+    void onTaskbarOverlapChanged(int displayId, boolean overlapped);
 }

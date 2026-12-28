@@ -72,6 +72,7 @@ constructor(
             )
         }
         userRepositories.current.removeVisibleTasksListener(visibleTasksListener)
+        lastTaskbarOverlapByDisplay.clear()
         remoteListener = null
     }
 
@@ -126,6 +127,24 @@ constructor(
         remoteListener?.call { l ->
             l.onTaskbarCornerRoundingUpdate(hasTasksRequiringTaskbarRounding, displayId)
         }
+    }
+
+    private val lastTaskbarOverlapByDisplay = mutableMapOf<Int, Boolean>()
+
+    /**
+     * Notifies the registered listener whether any visible desk task overlaps the bottom taskbar
+     * strip on [displayId]. Strictly read-only geometry telemetry; deduplicated per display.
+     */
+    fun onTaskbarOverlapChanged(displayId: Int, overlapped: Boolean) {
+        if (lastTaskbarOverlapByDisplay[displayId] == overlapped) return
+        lastTaskbarOverlapByDisplay[displayId] = overlapped
+        ProtoLog.v(
+            WM_SHELL_DESKTOP_MODE,
+            "$TAG: onTaskbarOverlapChanged displayId=%d overlapped=%b",
+            displayId,
+            overlapped,
+        )
+        remoteListener?.call { l -> l.onTaskbarOverlapChanged(displayId, overlapped) }
     }
 
     private lateinit var deskChangeListener: DeskChangeListener

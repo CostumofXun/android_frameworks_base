@@ -1890,6 +1890,7 @@ class DesktopTasksController(
 
         repository.addClosingTask(displayId = displayId, deskId = deskId, taskId = taskId)
         desktopScrimController.updateDesktopScrimIfNeeded(displayId, userId, taskId)
+        updateTaskbarOverlap(displayId, userId, excludeTaskId = taskId)
 
         val immersiveRunnable =
             desktopImmersiveController
@@ -2020,6 +2021,7 @@ class DesktopTasksController(
             desktopExitRunnable?.invoke(transition)
         }
         desktopScrimController.updateDesktopScrimIfNeeded(displayId, userId, taskId)
+        updateTaskbarOverlap(displayId, userId, excludeTaskId = taskId)
     }
 
     /**
@@ -6910,6 +6912,7 @@ class DesktopTasksController(
             wct.setAlwaysOnTop(taskInfo.token, true)
             wct.reorder(taskInfo.token, /* onTop= */ true)
             transitions.startTransition(TRANSIT_CHANGE, wct, /* handler= */ null)
+            updateTaskbarOverlap(displayId, userId, excludeTaskId = taskInfo.taskId)
             return
         }
 
@@ -6943,6 +6946,57 @@ class DesktopTasksController(
         }
         wct.reorder(taskInfo.token, /* onTop= */ false)
         transitions.startTransition(TRANSIT_TO_BACK, wct, /* handler= */ null)
+        updateTaskbarOverlap(taskInfo.displayId, taskInfo.userId, excludeTaskId = taskInfo.taskId)
+    }
+
+    /**
+     * Read-only geometry check: reports whether any visible non-minimized task in the active desk
+     * overlaps the bottom taskbar strip (~60dp). Never modifies task bounds, mode, or layering.
+     */
+    fun updateTaskbarOverlap(
+        displayId: Int,
+        userId: Int,
+        excludeTaskId: Int? = null,
+        pendingTaskId: Int? = null,
+        pendingTaskBounds: Rect? = null,
+        forceClear: Boolean = false,
+    ) {
+        if (forceClear) {
+            desktopRemoteListener.onTaskbarOverlapChanged(displayId, false)
+            return
+        }
+        val repository = userRepositories.getProfile(userId)
+        val activeDeskId = repository.getActiveDeskId(displayId)
+        if (activeDeskId == null) {
+            desktopRemoteListener.onTaskbarOverlapChanged(displayId, false)
+            return
+        }
+        val displayLayout = displayController.getDisplayLayout(displayId) ?: return
+        val density =
+            (displayController.getDisplayContext(displayId) ?: context)
+                .resources
+                .displayMetrics
+                .density
+        val stripHeightPx = (60f * density).toInt()
+        val displayHeight = displayLayout.height()
+        val taskbarTop = displayHeight - stripHeightPx
+        var overlapped = false
+        for (taskId in repository.getExpandedTasksIdsInDeskOrdered(activeDeskId)) {
+            if (taskId == excludeTaskId) continue
+            val bounds =
+                if (taskId == pendingTaskId && pendingTaskBounds != null) {
+                    pendingTaskBounds
+                } else {
+                    val info = shellTaskOrganizer.getRunningTaskInfo(taskId) ?: continue
+                    if (!info.isVisible || DesktopWallpaperActivity.isWallpaperTask(info)) continue
+                    info.configuration.windowConfiguration.bounds
+                }
+            if (bounds.bottom > taskbarTop && bounds.top < displayHeight) {
+                overlapped = true
+                break
+            }
+        }
+        desktopRemoteListener.onTaskbarOverlapChanged(displayId, overlapped)
     }
 
     /** Called when a task's info changes. */
@@ -6966,6 +7020,7 @@ class DesktopTasksController(
                 DesktopImmersiveController.ExitReason.APP_NOT_IMMERSIVE,
             )
         }
+        updateTaskbarOverlap(taskInfo.displayId, taskInfo.userId)
     }
 
     private fun dump(pw: PrintWriter, prefix: String) {

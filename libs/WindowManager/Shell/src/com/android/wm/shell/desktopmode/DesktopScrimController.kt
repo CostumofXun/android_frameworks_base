@@ -114,6 +114,11 @@ class DesktopScrimController(
                 desktopTasksController.isAnyTaskMaximizedOrSnapped(displayId, userId, excludeTaskId)
             }
         updateDesktopScrim(displayId, applyLightOutEffect)
+        desktopTasksController.updateTaskbarOverlap(
+            displayId = displayId,
+            userId = userId,
+            excludeTaskId = excludeTaskId,
+        )
     }
 
     /**
@@ -188,6 +193,10 @@ class DesktopScrimController(
             }
 
         updateDesktopScrim(taskInfo.displayId, applyLightOutEffect)
+        desktopTasksController.updateTaskbarOverlap(
+            displayId = taskInfo.displayId,
+            userId = taskInfo.userId,
+        )
     }
 
     /**
@@ -217,6 +226,12 @@ class DesktopScrimController(
                 otherTasksRequireTaskbarRounding || resizedTaskRequiresTaskbarRounding
             }
         updateDesktopScrim(displayId, applyLightOutEffect)
+        desktopTasksController.updateTaskbarOverlap(
+            displayId = displayId,
+            userId = shellController.currentUserId,
+            pendingTaskId = taskId,
+            pendingTaskBounds = newBounds,
+        )
     }
 
     fun handleOnSnapped(isTiled: Boolean, taskInfo: RunningTaskInfo, position: SnapPosition) {
@@ -270,6 +285,11 @@ class DesktopScrimController(
         if (shouldEndUpAtHome && exitReason == ExitReason.RETURN_HOME_OR_OVERVIEW) {
             // We are going back to home, remove any effects for the maximized/snapped tasks.
             updateDesktopScrim(displayId, applyLightOutEffect = false)
+            desktopTasksController.updateTaskbarOverlap(
+                displayId = displayId,
+                userId = shellController.currentUserId,
+                forceClear = true,
+            )
         }
         if (
             Flags.updateDesktopScrimOnFullscreenLaunch() &&
@@ -278,6 +298,11 @@ class DesktopScrimController(
             // Exiting desktop mode because there is a fullscreen activity launched and taking the
             // entire display.
             updateDesktopScrim(displayId, applyLightOutEffect = false)
+            desktopTasksController.updateTaskbarOverlap(
+                displayId = displayId,
+                userId = shellController.currentUserId,
+                forceClear = true,
+            )
         }
     }
 }
