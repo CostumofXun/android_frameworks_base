@@ -74,4 +74,7 @@
     <string name="screenrecord_longer_timeout_switch_summary">Batasi ukuran perekaman hingga 15 GB</string>
     <string name="screenrecord_hevc_switch_label">HEVC encoding</string>
     <string name="screenrecord_hevc_switch_summary">Gunakan HEVC encoder yang lebih efisien</string>
+    <string name="quick_settings_desktop_mode_label">Mode desktop</string>
+    <string name="accessibility_quick_settings_desktop_mode_on">Mode desktop aktif</string>
+    <string name="accessibility_quick_settings_desktop_mode_off">Mode desktop nonaktif</string>
 </resources>

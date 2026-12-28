@@ -69,6 +69,7 @@ class DesksTransitionObserver(
     // Tracks the desk transitions that are ongoing. This won't be removed until transition is
     // finished.
     private val runningDesksTransitions = mutableMapOf<IBinder, MutableSet<DeskTransition>>()
+    @Volatile var isDesktopModePinnedEnabled: Boolean = false
 
     /** Adds a pending desk transition to be tracked. */
     fun addPendingTransition(transition: DeskTransition) {
@@ -393,6 +394,8 @@ class DesksTransitionObserver(
                                     hasFullImmersiveTask -> false
                                     // When peeking the home screen, do not leave the active desk.
                                     desktopHomeScreenPeekController.isPeeking -> false
+                                    // Keep active when user explicitly enabled Desktop Mode.
+                                    isDesktopModePinnedEnabled -> false
                                     // Otherwise deactivate.
                                     else -> true
                                 }
@@ -409,6 +412,9 @@ class DesksTransitionObserver(
                                     // that we can return to it, but we also don't want things
                                     // to launch in it while the keyguard is showing.
                                     isKeyguardAppearing(info) -> true
+                                    // Disable launch root when wallpaper moves behind Home/apps
+                                    // while Desktop Mode remains pinned active in repo.
+                                    isDesktopModePinnedEnabled -> true
                                     else -> false
                                 }
 

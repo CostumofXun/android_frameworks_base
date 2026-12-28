@@ -41,6 +41,7 @@ import android.content.IntentFilter
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.graphics.Point
 import android.graphics.PointF
 import android.graphics.Rect
@@ -53,6 +54,7 @@ import android.os.RemoteException
 import android.os.Trace
 import android.os.UserHandle
 import android.os.UserManager
+import android.provider.Settings
 import android.view.Display.DEFAULT_DISPLAY
 import android.view.Display.INVALID_DISPLAY
 import android.view.DragEvent
@@ -290,6 +292,13 @@ class DesktopTasksController(
     UserChangeListener {
 
     private var visualIndicator: DesktopModeVisualIndicator? = null
+    @Volatile private var updatingDesktopModeSetting = false
+    private val desktopModeSettingObserver =
+        object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) {
+                onDesktopModeSettingChanged()
+            }
+        }
 
     private val wallpaperTouchReceiver =
         object : BroadcastReceiver() {
@@ -420,6 +429,12 @@ class DesktopTasksController(
         }
         // Update the current user id again because it might be updated between init and onInit().
         updateCurrentUser(ActivityManager.getCurrentUser())
+        context.contentResolver.registerContentObserver(
+            Settings.Secure.getUriFor(SETTING_DESKTOP_MODE_ENABLED),
+            false,
+            desktopModeSettingObserver,
+            UserHandle.USER_ALL,
+        )
         desktopFullscreenRequestHandler.desktopTasksController = this
         dragToDesktopTransitionHandler.dragToDesktopStateListener = dragToDesktopStateListener
         recentsTransitionHandler.addTransitionStateListener(
@@ -3688,6 +3703,9 @@ class DesktopTasksController(
         if (!isLastTask) {
             return false
         }
+        if (displayId == DEFAULT_DISPLAY && isDesktopModeSettingEnabled(userId)) {
+            return false
+        }
         // Do not exit desktop on last task removal on secondary displays because it is preferable
         // to stay in an empty desk that in the secondary home launcher that has no workspace and
         // looks like an empty desk but won't behave like one. See b/448829063.
@@ -3766,6 +3784,9 @@ class DesktopTasksController(
             exitReason,
         )
         if (!willExitDesktop) return null
+        if (displayId == DEFAULT_DISPLAY) {
+            setDesktopModeSetting(false, userId)
+        }
         if (
             !skipUpdatingExitDesktopListener &&
                 // Replaced by |IDesktopTaskListener#onActiveDeskChanged|.
@@ -4304,6 +4325,13 @@ class DesktopTasksController(
             // Do NOT handle freeform task launch when locked.
             // It will be launched in fullscreen windowing mode (Details: b/160925539)
             logV("skip keyguard is locked")
+            return null
+        }
+        if (
+            !userRepositories.getProfile(task.userId).isAnyDeskActive(task.displayId) &&
+                task.baseIntent?.getBooleanExtra(EXTRA_STANDALONE_FREEFORM, false) == true
+        ) {
+            logV("skip standalone freeform taskId=%d from sidebar", task.taskId)
             return null
         }
         return handleFreeformTaskPlacement(
@@ -6773,6 +6801,70 @@ class DesktopTasksController(
 
     private fun updateCurrentUser(newUserId: Int) {
         snapController.onUserChange(newUserId)
+        desksTransitionObserver.isDesktopModePinnedEnabled = isDesktopModeSettingEnabled(newUserId)
+    }
+
+    private fun isDesktopModeSettingEnabled(
+        userId: Int = shellController.currentUserId
+    ): Boolean =
+        Settings.Secure.getIntForUser(
+            context.contentResolver,
+            SETTING_DESKTOP_MODE_ENABLED,
+            0,
+            userId,
+        ) == 1
+
+    private fun setDesktopModeSetting(
+        enabled: Boolean,
+        userId: Int = shellController.currentUserId,
+    ) {
+        desksTransitionObserver.isDesktopModePinnedEnabled = enabled
+        val newValue = if (enabled) 1 else 0
+        val currentValue =
+            Settings.Secure.getIntForUser(
+                context.contentResolver,
+                SETTING_DESKTOP_MODE_ENABLED,
+                0,
+                userId,
+            )
+        if (currentValue == newValue) return
+        updatingDesktopModeSetting = true
+        try {
+            Settings.Secure.putIntForUser(
+                context.contentResolver,
+                SETTING_DESKTOP_MODE_ENABLED,
+                newValue,
+                userId,
+            )
+        } finally {
+            updatingDesktopModeSetting = false
+        }
+    }
+
+    private fun onDesktopModeSettingChanged() {
+        if (updatingDesktopModeSetting) return
+        val userId = shellController.currentUserId
+        val enabled = isDesktopModeSettingEnabled(userId)
+        desksTransitionObserver.isDesktopModePinnedEnabled = enabled
+        val repository = userRepositories.getProfile(userId)
+        if (enabled) {
+            if (!repository.isAnyDeskActive(DEFAULT_DISPLAY)) {
+                val deskId = getOrCreateDefaultDeskId(DEFAULT_DISPLAY, userId) ?: return
+                activateDesk(
+                    deskId = deskId,
+                    userId = userId,
+                    enterReason = EnterReason.UNKNOWN_ENTER,
+                )
+            }
+        } else {
+            val activeDeskId = repository.getActiveDeskId(DEFAULT_DISPLAY) ?: return
+            deactivateDesk(
+                deskId = activeDeskId,
+                userId = userId,
+                skipWallpaperAndHomeOrdering = false,
+                exitReason = ExitReason.UNKNOWN_EXIT,
+            )
+        }
     }
 
     /** Called when a task's info changes. */
@@ -7113,6 +7205,9 @@ class DesktopTasksController(
         private val APP_HANDLE_DRAG_CUJ_TIMEOUT_MS: Long = TimeUnit.SECONDS.toMillis(10L)
 
         private const val TAG = "DesktopTasksController"
+        private const val SETTING_DESKTOP_MODE_ENABLED = "desktop_mode_enabled"
+        private const val EXTRA_STANDALONE_FREEFORM =
+            "com.libremobileos.sidebar.STANDALONE_FREEFORM"
 
         private fun DesktopTaskToFrontReason.toUnminimizeReason(): UnminimizeReason =
             when (this) {
