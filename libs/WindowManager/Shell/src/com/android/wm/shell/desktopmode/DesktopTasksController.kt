@@ -6778,13 +6778,25 @@ class DesktopTasksController(
         if (stableBounds.isEmpty) return
 
         val deskId = repository.getDeskIdForTask(taskInfo.taskId)
+        val isPortrait = stableBounds.height() > stableBounds.width()
         val leftBounds = getSnapBounds(displayId, SnapPosition.LEFT)
         val rightBounds = getSnapBounds(displayId, SnapPosition.RIGHT)
+        val midX = stableBounds.left + stableBounds.width() / 2
         val midY = stableBounds.bottom / 2
-        val topLeftBounds = Rect(leftBounds.left, 0, leftBounds.right, midY)
-        val bottomLeftBounds = Rect(leftBounds.left, midY, leftBounds.right, stableBounds.bottom)
-        val topRightBounds = Rect(rightBounds.left, 0, rightBounds.right, midY)
-        val bottomRightBounds = Rect(rightBounds.left, midY, rightBounds.right, stableBounds.bottom)
+        val topBounds = Rect(stableBounds.left, 0, stableBounds.right, midY)
+        val bottomBounds = Rect(stableBounds.left, midY, stableBounds.right, stableBounds.bottom)
+        val topLeftBounds =
+            if (isPortrait) Rect(stableBounds.left, 0, midX, midY)
+            else Rect(leftBounds.left, 0, leftBounds.right, midY)
+        val bottomLeftBounds =
+            if (isPortrait) Rect(stableBounds.left, midY, midX, stableBounds.bottom)
+            else Rect(leftBounds.left, midY, leftBounds.right, stableBounds.bottom)
+        val topRightBounds =
+            if (isPortrait) Rect(midX, 0, stableBounds.right, midY)
+            else Rect(rightBounds.left, 0, rightBounds.right, midY)
+        val bottomRightBounds =
+            if (isPortrait) Rect(midX, midY, stableBounds.right, stableBounds.bottom)
+            else Rect(rightBounds.left, midY, rightBounds.right, stableBounds.bottom)
 
         fun boundsMatch(bounds: Rect, target: Rect): Boolean =
             Math.abs(bounds.left - target.left) <= 24 &&
@@ -6837,6 +6849,14 @@ class DesktopTasksController(
                 ?: otherVisibleTasks.firstOrNull {
                     boundsMatch(it.configuration.windowConfiguration.bounds, rightBounds)
                 }
+        val topTask =
+            otherVisibleTasks.firstOrNull {
+                boundsMatch(it.configuration.windowConfiguration.bounds, topBounds)
+            }
+        val bottomTask =
+            otherVisibleTasks.firstOrNull {
+                boundsMatch(it.configuration.windowConfiguration.bounds, bottomBounds)
+            }
         val tlTask =
             otherVisibleTasks.firstOrNull {
                 boundsMatch(it.configuration.windowConfiguration.bounds, topLeftBounds)
@@ -6861,8 +6881,12 @@ class DesktopTasksController(
         val selfIsRight =
             (deskId != null && repository.getRightTiledTask(deskId) == taskInfo.taskId) ||
                 boundsMatch(currentBounds, rightBounds)
+        val selfIsTop = boundsMatch(currentBounds, topBounds)
+        val selfIsBottom = boundsMatch(currentBounds, bottomBounds)
         val leftOccupied = leftTask != null || tlTask != null || blTask != null
         val rightOccupied = rightTask != null || trTask != null || brTask != null
+        val topOccupied = topTask != null || tlTask != null || trTask != null
+        val bottomOccupied = bottomTask != null || blTask != null || brTask != null
 
         fun snapViaController(position: SnapPosition) {
             logV("Desktop inline split for task=%d -> %s", taskInfo.taskId, position)
@@ -6931,8 +6955,52 @@ class DesktopTasksController(
             transitions.startTransition(TRANSIT_CHANGE, wct, /* handler= */ null)
         }
 
-        // Case 0: Tapping Split on a window that is already paired L+R swaps them atomically
-        // (since self is excluded from occupied checks, Cases 2/3 would otherwise no-op).
+        // Portrait: split TOP <-> BOTTOM first, then BL/BR and TL/TR quadrants.
+        if (isPortrait) {
+            if (selfIsTop && bottomTask != null && blTask == null && brTask == null) {
+                applyAtomicBounds(bottomTask, topBounds, bottomBounds, "swap-T-B")
+                return
+            }
+            if (selfIsBottom && topTask != null && tlTask == null && trTask == null) {
+                applyAtomicBounds(topTask, bottomBounds, topBounds, "swap-B-T")
+                return
+            }
+            if (!topOccupied && !bottomOccupied) {
+                val target = if (selfIsTop) bottomBounds else topBounds
+                applyAtomicBounds(null, null, target, if (selfIsTop) "portrait-B" else "portrait-T")
+                return
+            }
+            if (topOccupied && !bottomOccupied) {
+                applyAtomicBounds(null, null, bottomBounds, "portrait-fill-B")
+                return
+            }
+            if (!topOccupied && bottomOccupied) {
+                applyAtomicBounds(null, null, topBounds, "portrait-fill-T")
+                return
+            }
+            when {
+                bottomTask != null && blTask == null && brTask == null ->
+                    applyAtomicBounds(bottomTask, bottomLeftBounds, bottomRightBounds, "split-B-quad")
+                blTask != null && brTask == null ->
+                    applyAtomicBounds(null, null, bottomRightBounds, "fill-BR")
+                brTask != null && blTask == null ->
+                    applyAtomicBounds(null, null, bottomLeftBounds, "fill-BL")
+                topTask != null && tlTask == null && trTask == null ->
+                    applyAtomicBounds(topTask, topLeftBounds, topRightBounds, "split-T-quad")
+                tlTask != null && trTask == null ->
+                    applyAtomicBounds(null, null, topRightBounds, "fill-TR")
+                trTask != null && tlTask == null ->
+                    applyAtomicBounds(null, null, topLeftBounds, "fill-TL")
+                else ->
+                    logV(
+                        "Desktop inline split (portrait): all 4 slots occupied, keeping task=%d unchanged",
+                        taskInfo.taskId,
+                    )
+            }
+            return
+        }
+
+        // Landscape: Case 0: Tapping Split on a window paired L+R swaps them atomically.
         if (selfIsLeft && rightTask != null && trTask == null && brTask == null) {
             applyAtomicBounds(rightTask, leftBounds, rightBounds, "swap-L-R")
             return
