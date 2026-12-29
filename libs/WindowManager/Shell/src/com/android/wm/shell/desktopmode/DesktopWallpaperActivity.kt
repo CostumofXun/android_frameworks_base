@@ -27,7 +27,9 @@ import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
+import android.view.Display
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -115,7 +117,16 @@ class DesktopWallpaperActivity : FragmentActivity() {
         // it to be focusable).
         updateFocusableFlag(focusable = false)
 
-        onBackPressedDispatcher.addCallback(this) { moveTaskToBack(true) }
+        onBackPressedDispatcher.addCallback(this) {
+            if (
+                displayId == Display.DEFAULT_DISPLAY &&
+                    Settings.Secure.getInt(contentResolver, "desktop_mode_enabled", 0) != 0
+            ) {
+                Log.d(TAG, "onBackPressed: keeping DesktopWallpaperActivity on top (pinned ON)")
+                return@addCallback
+            }
+            moveTaskToBack(true)
+        }
 
         // Handle wallpaper color changes
         wallpaperManager = getSystemService(WallpaperManager::class.java)
