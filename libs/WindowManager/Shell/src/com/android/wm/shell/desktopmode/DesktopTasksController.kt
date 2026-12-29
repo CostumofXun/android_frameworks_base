@@ -6603,6 +6603,12 @@ class DesktopTasksController(
                 }
             }
         }
+        val targetPinnedDeskId =
+            repository.getActiveDeskId(DEFAULT_DISPLAY)?.takeIf { it in pinnedDesks }
+                ?: pinnedDesks.firstOrNull()
+        if (targetPinnedDeskId != null) {
+            ensureDesktopWallpaperBehindDesk(DEFAULT_DISPLAY, userId, targetPinnedDeskId, wct)
+        }
         // Active desks need to go through clean up so that they get deactivated and Home/wallpaper
         // are brought to front.
         activeDesks
@@ -6680,6 +6686,7 @@ class DesktopTasksController(
                     }
                 }
             }
+            ensureDesktopWallpaperBehindDesk(displayId, userId, deskId, wct)
             if (!wct.isEmpty) {
                 transitions.startTransition(TRANSIT_CLOSE, wct, /* handler= */ null)
             }
