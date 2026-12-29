@@ -6433,18 +6433,25 @@ class DesktopTasksController(
     ) {
         val repository = userRepositories.getProfile(userId)
         val deskIds = repository.getAllDeskIds()
+        val pinnedOnDefaultDisplay = isDesktopModeSettingEnabled(userId)
+        val (pinnedDesks, removableDesks) =
+            deskIds.partition { deskId ->
+                pinnedOnDefaultDisplay &&
+                    repository.getDisplayForDesk(deskId) == DEFAULT_DISPLAY
+            }
         val activeDesks =
-            repository.getAllDeskIds().filter { deskId ->
+            removableDesks.filter { deskId ->
                 val display = repository.getDisplayForDesk(deskId)
                 repository.getActiveDeskId(display) == deskId
             }
-        val inactiveDesks = deskIds.subtract(activeDesks)
+        val inactiveDesks = removableDesks.subtract(activeDesks.toSet())
         logV(
-            "removeAllDesks userId=%d reason=%s deskIds=%s active=%s inactive=%s " +
+            "removeAllDesks userId=%d reason=%s deskIds=%s pinned=%s active=%s inactive=%s " +
                 "shouldEndUpAtHome=%b skipWallpaperAndHomeOrdering=%b",
             userId,
             exitReason,
             deskIds,
+            pinnedDesks,
             activeDesks,
             inactiveDesks,
             shouldEndUpAtHome,
@@ -6453,6 +6460,18 @@ class DesktopTasksController(
 
         val wct = WindowContainerTransaction()
         val runOnTransitStartList = mutableListOf<RunOnTransitStart>()
+        // When Desktop Mode is explicitly pinned ON, Clear All must only clear tasks inside
+        // DEFAULT_DISPLAY desks without destroying the desks or exiting Desktop Mode.
+        pinnedDesks.forEach { deskId ->
+            repository.getActiveTaskIdsInDesk(deskId).forEach { taskId ->
+                val task = shellTaskOrganizer.getRunningTaskInfo(taskId)
+                if (task != null) {
+                    wct.removeTask(task.token)
+                } else {
+                    recentTasksController?.removeBackgroundTask(taskId)
+                }
+            }
+        }
         // Active desks need to go through clean up so that they get deactivated and Home/wallpaper
         // are brought to front.
         activeDesks
@@ -6486,8 +6505,13 @@ class DesktopTasksController(
             }
             .toCollection(runOnTransitStartList)
 
-        val transition = transitions.startTransition(TRANSIT_CLOSE, wct, /* handler= */ null)
-        runOnTransitStartList.forEach { runOnTransitStart -> runOnTransitStart(transition) }
+        if (!wct.isEmpty || runOnTransitStartList.isNotEmpty()) {
+            val transition = transitions.startTransition(TRANSIT_CLOSE, wct, /* handler= */ null)
+            runOnTransitStartList.forEach { runOnTransitStart -> runOnTransitStart(transition) }
+        }
+        if (pinnedDesks.isNotEmpty()) {
+            updateTaskbarOverlap(DEFAULT_DISPLAY, userId)
+        }
     }
 
     private fun removeDesk(
