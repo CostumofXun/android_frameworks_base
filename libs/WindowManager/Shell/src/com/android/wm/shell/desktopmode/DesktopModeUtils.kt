@@ -385,18 +385,21 @@ fun decideDesktopTaskPlacementBounds(
         if (displayLayout == null) {
             return requestedTaskBounds
         }
-        val stableBounds = Rect().also { displayLayout.getStableBounds(it) }
+        val stableBounds = Rect().also { displayLayout.getStableBoundsForDesktopMode(it) }
+        val allowTopZero = requestedTaskBounds.top == 0
+        val minTop = if (allowTopZero) 0 else stableBounds.top
+        val clampBounds = Rect(stableBounds.left, minTop, stableBounds.right, stableBounds.bottom)
         val finalBounds =
             Rect(requestedTaskBounds).apply {
-                // 1. Try to fit |requestedTaskBounds| in |stableBounds| without changing size
-                offset(max(stableBounds.left - left, 0), 0)
-                offset(min(stableBounds.right - right, 0), 0)
-                offset(0, max(stableBounds.top - top, 0))
-                offset(0, min(stableBounds.bottom - bottom, 0))
+                // 1. Try to fit |requestedTaskBounds| in |clampBounds| without changing size
+                offset(max(clampBounds.left - left, 0), 0)
+                offset(min(clampBounds.right - right, 0), 0)
+                offset(0, max(clampBounds.top - top, 0))
+                offset(0, min(clampBounds.bottom - bottom, 0))
 
-                // 2. Ensure that |requestedTaskBounds| fit inside |stableBounds| even if that
+                // 2. Ensure that |requestedTaskBounds| fit inside |clampBounds| even if that
                 // requires size changes.
-                intersect(stableBounds)
+                intersect(clampBounds)
             }
 
         return finalBounds
@@ -416,7 +419,7 @@ fun decideDesktopTaskPlacementBounds(
     if (!taskRepository.isVisibleTask(task.taskId)) {
         val displayLayout = displayController.getDisplayLayout(requestedDisplayId)
         if (displayLayout != null) {
-            val stableBounds = Rect().also { displayLayout.getStableBounds(it) }
+            val stableBounds = Rect().also { displayLayout.getStableBoundsForDesktopMode(it) }
             val initialBounds = Rect(task.configuration.windowConfiguration.bounds)
             // If bounds are set from activity options, respect existing position.
             if (!task.leafTaskBoundsFromOptions) {

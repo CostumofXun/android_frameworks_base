@@ -1929,6 +1929,12 @@ public class DesktopModeWindowDecoration extends WindowDecoration<WindowDecorLin
         closeDragResizeListener();
         closeHandleMenu();
         closeManageWindowsMenu();
+        mHandler.removeCallbacks(mCloseLayoutMenuRunnable);
+        closeLayoutMenu();
+        if (mOpenByDefaultDialog != null) {
+            mOpenByDefaultDialog.dismiss();
+            mOpenByDefaultDialog = null;
+        }
         mExclusionRegionListener.onExclusionRegionDismissed(mTaskInfo.taskId);
         disposeResizeVeil();
         disposeStatusBarInputLayer();

@@ -1146,6 +1146,11 @@ class DesktopRepository(
                 }
         val wasActive = desktopData.getActiveDesk(desk.displayId)?.deskId == desk.deskId
         val activeTasks = ArraySet(desk.activeTasks)
+        activeTasks.forEach { taskId ->
+            boundsBeforeSnapOrMaximizeByTaskId.remove(taskId)
+            boundsBeforeMinimizeByTaskId.remove(taskId)
+            boundsBeforeFullImmersiveByTaskId.remove(taskId)
+        }
         desktopData.remove(desk.deskId)
         if (desk.transientDesk) {
             // No need to inform listeners; just return active tasks.
@@ -1202,8 +1207,10 @@ class DesktopRepository(
         boundsBeforeSnapOrMaximizeByTaskId.get(taskId)
 
     /** Removes and returns the bounds saved before snapping or maximizing the given task. */
-    fun removeBoundsBeforeSnapOrMaximize(taskId: Int): Rect? =
-        boundsBeforeSnapOrMaximizeByTaskId.removeReturnOld(taskId)
+    fun removeBoundsBeforeSnapOrMaximize(taskId: Int): Rect? {
+        desktopData.forAllDesks { desk -> desk.boundsBeforeSnapOrMaximizeByTaskId.remove(taskId) }
+        return boundsBeforeSnapOrMaximizeByTaskId.removeReturnOld(taskId)
+    }
 
     /**
      * Saves the bounds of the given task before snapping or maximizing if there is no existence for
@@ -1222,8 +1229,13 @@ class DesktopRepository(
         boundsBeforeMinimizeByTaskId.removeReturnOld(taskId)
 
     /** Saves the bounds of the given task before minimizing. */
-    fun saveBoundsBeforeMinimize(taskId: Int, bounds: Rect?) =
-        boundsBeforeMinimizeByTaskId.set(taskId, Rect(bounds))
+    fun saveBoundsBeforeMinimize(taskId: Int, bounds: Rect?) {
+        if (bounds != null) {
+            boundsBeforeMinimizeByTaskId.set(taskId, Rect(bounds))
+        } else {
+            boundsBeforeMinimizeByTaskId.remove(taskId)
+        }
+    }
 
     /** Removes and returns the bounds saved before entering immersive with the given task. */
     fun removeBoundsBeforeFullImmersive(taskId: Int): Rect? =

@@ -332,6 +332,8 @@ public class EdgeBackGestureHandler {
                     // Require double back-gesture within 2s while in fullscreen/immersive apps or
                     // games (including immersive Desktop Mode) to avoid accidental exits.
                     final boolean isImmersive = !mIsInPip
+                            && (mSysUiFlags
+                                    & QuickStepContract.SYSUI_STATE_BACK_DISMISS_IME) == 0
                             && (mIsNavBarShownTransiently
                                     || (mSysUiFlags
                                             & QuickStepContract.SYSUI_STATE_NAV_BAR_HIDDEN) != 0);

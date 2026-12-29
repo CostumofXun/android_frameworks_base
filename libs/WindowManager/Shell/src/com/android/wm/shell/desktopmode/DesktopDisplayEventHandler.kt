@@ -95,6 +95,7 @@ class DesktopDisplayEventHandler(
     private val boundsChangedByDisplayId = mutableSetOf<Int>()
     private val stableBoundsChangedByDisplayId = mutableSetOf<Int>()
     private val displayConfigById = mutableMapOf<Int, Configuration>()
+    private var isTransitionObserverRegistered = false
 
     init {
         shellInit.addInitCallback({ onInit() }, this)
@@ -140,14 +141,17 @@ class DesktopDisplayEventHandler(
         oldDpiLayoutByDisplayId[displayId] = oldDisplayLayout
         val oldStableBounds = Rect()
         val newStableBounds = Rect()
-        oldDisplayLayout.getStableBounds(oldStableBounds)
-        newDisplayLayout.getStableBounds(newStableBounds)
+        oldDisplayLayout.getStableBoundsForDesktopMode(oldStableBounds)
+        newDisplayLayout.getStableBoundsForDesktopMode(newStableBounds)
         when {
             oldStableBounds == newStableBounds -> {}
             // Width update means resolution is updated, and we should wait for TRANSIT_CHANGE
             // transition to apply new resolution logic.
             displayResolutionChanged(oldDisplayLayout, newDisplayLayout) -> {
-                transitions.registerObserver(this)
+                if (!isTransitionObserverRegistered) {
+                    transitions.registerObserver(this)
+                    isTransitionObserverRegistered = true
+                }
                 boundsChangedByDisplayId.add(displayId)
             }
             taskbarInsetsUpdated(oldStableBounds, newStableBounds) -> {
@@ -179,8 +183,8 @@ class DesktopDisplayEventHandler(
         val newLayout = displayController.getDisplayLayout(displayId)
         val config = displayConfigById[displayId]
         if (oldestLayout == null || newLayout == null) return
-        oldestLayout.getStableBounds(oldStableBounds)
-        newLayout.getStableBounds(newStableBounds)
+        oldestLayout.getStableBoundsForDesktopMode(oldStableBounds)
+        newLayout.getStableBoundsForDesktopMode(newStableBounds)
         when {
             oldStableBounds == newStableBounds -> {
                 // No change in stable bounds.
@@ -237,6 +241,11 @@ class DesktopDisplayEventHandler(
                 )
                 oldDpiLayoutByDisplayId.remove(displayId)
                 stableBoundsChangedByDisplayId.remove(displayId)
+                boundsChangedByDisplayId.remove(displayId)
+                if (boundsChangedByDisplayId.isEmpty() && isTransitionObserverRegistered) {
+                    transitions.unregisterObserver(this)
+                    isTransitionObserverRegistered = false
+                }
             }
             resolutionChangedAndInsetsReadyForDisplay(displayId, boundsChangeReady) -> {
                 desktopTasksController.onDisplayResolutionOrSizeChanging(
@@ -244,9 +253,12 @@ class DesktopDisplayEventHandler(
                     config,
                     oldDpiLayoutByDisplayId[displayId],
                 )
-                transitions.unregisterObserver(this)
                 oldDpiLayoutByDisplayId.remove(displayId)
                 boundsChangedByDisplayId.remove(displayId)
+                if (boundsChangedByDisplayId.isEmpty() && isTransitionObserverRegistered) {
+                    transitions.unregisterObserver(this)
+                    isTransitionObserverRegistered = false
+                }
             }
         }
     }
@@ -293,6 +305,14 @@ class DesktopDisplayEventHandler(
             }
             val uniqueDisplayId = uniqueIdByDisplayId[displayId]
             uniqueIdByDisplayId.remove(displayId)
+            oldDpiLayoutByDisplayId.remove(displayId)
+            boundsChangedByDisplayId.remove(displayId)
+            stableBoundsChangedByDisplayId.remove(displayId)
+            displayConfigById.remove(displayId)
+            if (boundsChangedByDisplayId.isEmpty() && isTransitionObserverRegistered) {
+                transitions.unregisterObserver(this)
+                isTransitionObserverRegistered = false
+            }
         }
 
     override fun requestPreserveDisplay(displayId: Int) {

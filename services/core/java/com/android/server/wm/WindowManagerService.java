@@ -806,6 +806,12 @@ public class WindowManagerService extends IWindowManager.Stub
     WindowManagerInternal.OnHardKeyboardStatusChangeListener mHardKeyboardStatusChangeListener;
     WindowManagerInternal.OnImeRequestedChangedListener mOnImeRequestedChangedListener;
 
+    private volatile boolean mDesktopModePinnedEnabled;
+
+    boolean isDesktopModePinnedEnabled() {
+        return mDesktopModePinnedEnabled;
+    }
+
     SettingsObserver mSettingsObserver;
     final EmbeddedWindowController mEmbeddedWindowController;
     final AnrController mAnrController;
@@ -862,6 +868,8 @@ public class WindowManagerService extends IWindowManager.Stub
                 Settings.Global.MAXIMUM_OBSCURING_OPACITY_FOR_TOUCH);
         private final Uri mDevelopmentOverrideDesktopExperienceUri = Settings.Global.getUriFor(
                 Settings.Global.DEVELOPMENT_OVERRIDE_DESKTOP_EXPERIENCE_FEATURES);
+        private final Uri mDesktopModeEnabledUri =
+                Settings.Secure.getUriFor("desktop_mode_enabled");
 
         public SettingsObserver() {
             super(new Handler());
@@ -897,6 +905,8 @@ public class WindowManagerService extends IWindowManager.Stub
             resolver.registerContentObserver(mMaximumObscuringOpacityForTouchUri, false, this,
                     UserHandle.USER_ALL);
             resolver.registerContentObserver(mDevelopmentOverrideDesktopExperienceUri, false, this,
+                    UserHandle.USER_ALL);
+            resolver.registerContentObserver(mDesktopModeEnabledUri, false, this,
                     UserHandle.USER_ALL);
         }
 
@@ -950,6 +960,11 @@ public class WindowManagerService extends IWindowManager.Stub
                 return;
             }
 
+            if (mDesktopModeEnabledUri.equals(uri)) {
+                updateDesktopModePinned();
+                return;
+            }
+
             @UpdateAnimationScaleMode
             final int mode;
             if (mWindowAnimationScaleUri.equals(uri)) {
@@ -970,6 +985,12 @@ public class WindowManagerService extends IWindowManager.Stub
             updateMaximumObscuringOpacityForTouch();
             updateDisableSecureWindows();
             updateMagnifyIme();
+            updateDesktopModePinned();
+        }
+
+        void updateDesktopModePinned() {
+            mDesktopModePinnedEnabled = Settings.Secure.getIntForUser(
+                    mContext.getContentResolver(), "desktop_mode_enabled", 0, mCurrentUserId) == 1;
         }
 
         void updateMaximumObscuringOpacityForTouch() {
@@ -4182,6 +4203,7 @@ public class WindowManagerService extends IWindowManager.Stub
     public void prepareUserStart(@UserIdInt int newUserId) {
         synchronized (mGlobalLock) {
             mCurrentUserId = newUserId;
+            UiThread.getHandler().post(mSettingsObserver::updateDesktopModePinned);
             mDisplayWindowSettingsProvider.setOverrideSettingsForUser(newUserId);
             mPolicy.setCurrentUserLw(newUserId);
             mKeyguardDisableHandler.setCurrentUser(newUserId);

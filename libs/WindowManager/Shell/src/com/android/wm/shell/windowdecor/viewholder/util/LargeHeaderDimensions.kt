@@ -69,5 +69,15 @@ private constructor(
             getDimensionPixelSize(R.dimen.desktop_mode_header_window_control_button_padding_large),
         )
 
+    override val customizableRegionMarginEnd: Int
+        get() {
+            val numOfButtons = 5
+            // close_window uses 6dp marginEnd vs 2dp for the other buttons (+4dp = 2 * marginEnd).
+            val extraCloseMarginEnd = windowControlButtonMarginEnd * 2
+            return (windowControlButtonWidth + windowControlButtonMarginEnd) * numOfButtons +
+                extraCloseMarginEnd +
+                customizableRegionEmptyDragSpace
+        }
+
     private fun getDimensionPixelSize(@DimenRes res: Int) = resources.getDimensionPixelSize(res)
 }

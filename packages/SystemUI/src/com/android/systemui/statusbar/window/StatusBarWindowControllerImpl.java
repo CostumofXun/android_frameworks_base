@@ -117,13 +117,13 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController 
     private float mRevealSwipeStartX;
     private float mRevealSwipeStartY;
     private final Runnable mRevealTimeoutRunnable = () -> {
+        mDesktopTransientRevealed = false;
         if (!mDesktopAutoHidden
                 || mCurrentState.mForceStatusBarVisible
                 || mCurrentState.mIsLaunchAnimationRunning
                 || mCurrentState.mOngoingProcessRequiresStatusBarVisible) {
             return;
         }
-        mDesktopTransientRevealed = false;
         updateDesktopAutoHideState();
     };
     private final DesktopStatusBarVisibilityState.Listener mDesktopStatusBarListener;
@@ -246,7 +246,7 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController 
     @Override
     public void stop() {
         DesktopStatusBarVisibilityState.removeListener(mDesktopStatusBarListener);
-        mMainHandler.removeCallbacks(mRevealTimeoutRunnable);
+        mMainHandler.removeCallbacksAndMessages(null);
         disposeRevealInputMonitor();
         mDesktopAutoHidden = false;
         mDesktopTransientRevealed = false;

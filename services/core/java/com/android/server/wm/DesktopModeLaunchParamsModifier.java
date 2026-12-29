@@ -220,7 +220,7 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
                 : task.getTopMostActivity();
 
         if (targetActivity != null && !isStandaloneFreeform) {
-            if (isExemptFromDesktopForPolicy(targetActivity, task, request, task.getUserId())) {
+            if (isExemptFromDesktopForPolicy(targetActivity, task, request, userId)) {
                 appendLog("activity exempt from desktop (policy/overlay/assistant), fullscreen");
                 outParams.mWindowingMode = WINDOWING_MODE_FULLSCREEN;
                 return RESULT_DONE;
@@ -278,6 +278,11 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
                     outParams.mBounds.set(sourceTask.getBounds());
                     return RESULT_DONE;
                 }
+            } else if (desktopModeForced && !isExemptFromDesktop && !hardExempt) {
+                // Never inherit fullscreen from Home/Recents/Assistant source tasks while pinned
+                // Desktop Mode is ON and all desk windows happen to be minimized.
+                outParams.mWindowingMode = WINDOWING_MODE_FREEFORM;
+                appendLog("forced-desktop-freeform-over-source");
             } else {
                 // In Proto2, trampoline task launches of an existing background task can result in
                 // the previous windowing mode to be restored even if the desktop mode state has
@@ -387,7 +392,7 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
         final boolean isForced =
                 taskDisplayArea.mDisplayContent.getDisplayId() == Display.DEFAULT_DISPLAY
                         && isDesktopModeSettingEnabled(task.mUserId);
-        if (isForced && task.isActivityTypeStandard()
+        if (isForced && task.isActivityTypeStandardOrUndefined()
                 && !isExemptFromDesktopForPolicy(null, task, null, task.mUserId)) {
             return true;
         }

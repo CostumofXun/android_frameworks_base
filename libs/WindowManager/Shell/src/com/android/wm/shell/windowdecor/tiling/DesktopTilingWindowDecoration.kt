@@ -378,7 +378,7 @@ class DesktopTilingWindowDecoration(
         val rightTiledTask = rightTaskResizingHelper ?: return false
         val stableBounds = Rect()
         val displayLayout = displayController.getDisplayLayout(displayId)
-        displayLayout?.getStableBounds(stableBounds)
+        displayLayout?.getStableBoundsForDesktopMode(stableBounds)
 
         if (stableBounds.isEmpty) return false
 
@@ -994,8 +994,9 @@ class DesktopTilingWindowDecoration(
     fun getDividerBounds(): Rect {
         val leftBounds = getSnapBounds(SnapPosition.LEFT)
         val rightBounds = getSnapBounds(SnapPosition.RIGHT)
-        val stableBounds = Rect()
-        return Rect(leftBounds.right, stableBounds.top, rightBounds.left, stableBounds.bottom)
+        val displayLayout = displayController.getDisplayLayout(displayId) ?: return Rect()
+        val stableBounds = Rect().also { displayLayout.getStableBoundsForDesktopMode(it) }
+        return Rect(leftBounds.right, 0, rightBounds.left, stableBounds.bottom)
     }
 
     private fun updateTiledAppsBounds(oldStableBounds: Rect, newToOldDpiRatio: Double) {
@@ -1004,7 +1005,7 @@ class DesktopTilingWindowDecoration(
         val dividerRightBound = rightTaskResizingHelper?.bounds
         val dividerLeftBound = leftTaskResizingHelper?.bounds
         val newStableBounds = Rect()
-        newLayout.getStableBounds(newStableBounds)
+        newLayout.getStableBoundsForDesktopMode(newStableBounds)
         val newDividerBounds =
             getDividerBoundsForZombieSession(
                 dividerLeftBound,
@@ -1014,8 +1015,8 @@ class DesktopTilingWindowDecoration(
                 newToOldDpiRatio,
                 newContext,
             ) ?: return
-        rightTaskResizingHelper?.bounds?.set(newStableBounds)
-        leftTaskResizingHelper?.bounds?.set(newStableBounds)
+        rightTaskResizingHelper?.bounds?.set(newStableBounds.left, 0, newStableBounds.right, newStableBounds.bottom)
+        leftTaskResizingHelper?.bounds?.set(newStableBounds.left, 0, newStableBounds.right, newStableBounds.bottom)
         leftTaskResizingHelper?.bounds?.right = newDividerBounds.left
         rightTaskResizingHelper?.bounds?.left = newDividerBounds.right
     }
@@ -1028,6 +1029,7 @@ class DesktopTilingWindowDecoration(
         if (leftTaskResizingHelper == null && rightTaskResizingHelper == null) {
             shellTaskOrganizer.removeTaskVanishedListener(this)
             displayController.removeDisplayWindowListener(this)
+            transitions.unregisterObserver(this)
         }
         isTilingFocused = false
         isTilingManagerInitialised = false

@@ -129,9 +129,11 @@ class DesktopTilingDecorViewModel(
                             shellController,
                             interactionJankMonitor,
                         )
-                        .also { userHandlerList[deskId] = it }
+                        .also {
+                            userHandlerList[deskId] = it
+                            transitions.registerObserver(it)
+                        }
                 }
-        transitions.registerObserver(handler)
         return handler.onAppTiled(
             taskInfo,
             windowDecoration,

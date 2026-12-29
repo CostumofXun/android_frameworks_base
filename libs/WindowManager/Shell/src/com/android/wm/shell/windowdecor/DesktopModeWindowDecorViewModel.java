@@ -523,8 +523,8 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
                 // Check if display has been rotated between portrait & landscape
                 if (displayId == taskInfo.displayId && (fromRotation % 2 != toRotation % 2)) {
                     final Rect validDragArea = decoration.getValidDragArea();
-                    // If not draggable, return
-                    if (validDragArea == null) return;
+                    // If not draggable, continue to remaining decorations.
+                    if (validDragArea == null) continue;
                     // Check if the task bounds on the rotated display will be out of bounds.
                     // If so, then update task bounds to be within reachable area.
                     final Rect taskBounds = new Rect(
@@ -808,10 +808,12 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
 
     private void openHandleMenu(int taskId) {
         final WindowDecorationWrapper decoration = mWindowDecorByTaskId.get(taskId);
+        if (decoration == null) return;
+        final RunningTaskInfo taskInfo = decoration.getTaskInfo();
         // TODO(b/379873022): Run the instance check and the AssistContent request in
         //  createHandleMenu on the same bg thread dispatch.
         mBgExecutor.execute(() -> {
-            final int numOfInstances = checkNumberOfOtherInstances(decoration.getTaskInfo());
+            final int numOfInstances = checkNumberOfOtherInstances(taskInfo);
             mMainExecutor.execute(() -> {
                 if (decoration.getHandleMenuController() == null) return;
                 decoration.getHandleMenuController().createHandleMenu(
@@ -967,9 +969,11 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
 
     private void onManageWindows(int taskId) {
         final WindowDecorationWrapper decor = mWindowDecorByTaskId.get(taskId);
+        if (decor == null) return;
+        final RunningTaskInfo taskInfo = decor.getTaskInfo();
         mBgExecutor.execute(() -> {
             final ArrayList<Pair<Integer, TaskSnapshot>> snapshotList =
-                    getTaskSnapshots(decor.getTaskInfo());
+                    getTaskSnapshots(taskInfo);
             if (!snapshotList.isEmpty()) {
                 mMainExecutor.execute(() -> {
                     if (decor.getManageWindowsMenuController() == null) return;
@@ -1714,8 +1718,11 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
                 final RunningTaskInfo oppositeTaskInfo =
                         mSplitScreenController.getTaskInfo(oppositePosition);
                 if (oppositeTaskInfo != null) {
-                    mWindowDecorByTaskId.get(oppositeTaskInfo.taskId)
-                            .disposeStatusBarInputLayer();
+                    final WindowDecorationWrapper oppositeDecor =
+                            mWindowDecorByTaskId.get(oppositeTaskInfo.taskId);
+                    if (oppositeDecor != null) {
+                        oppositeDecor.disposeStatusBarInputLayer();
+                    }
                 }
             }
         }
@@ -2092,6 +2099,7 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
                 @NonNull InputMethod inputMethod,
                 @NonNull Rect startTaskBounds) {
             final WindowDecorationWrapper winDecor = mWindowDecorByTaskId.get(taskId);
+            if (winDecor == null) return;
             final RunningTaskInfo currTaskInfo = winDecor.getTaskInfo();
             final DesktopRepository desktopRepository =
                     mDesktopUserRepositories.getProfile(currTaskInfo.userId);
@@ -2107,6 +2115,7 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
                 @NonNull InputMethod inputMethod,
                 @NonNull Rect endTaskBounds) {
             final WindowDecorationWrapper winDecor = mWindowDecorByTaskId.get(taskId);
+            if (winDecor == null) return;
             final RunningTaskInfo currTaskInfo = winDecor.getTaskInfo();
             final DesktopRepository desktopRepository =
                     mDesktopUserRepositories.getProfile(currTaskInfo.userId);

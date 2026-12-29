@@ -1130,7 +1130,7 @@ class DesktopTasksController(
         )
             return
         val oldStableBounds = Rect()
-        oldDisplayLayout.getStableBounds(oldStableBounds)
+        oldDisplayLayout.getStableBoundsForDesktopMode(oldStableBounds)
         val newToOldDpiRatio =
             newDisplayLayout.densityDpi().toDouble() / oldDisplayLayout.densityDpi()
         snapController.onDisplayLayoutChange(
@@ -1139,8 +1139,6 @@ class DesktopTasksController(
             oldStableBounds,
             newToOldDpiRatio,
         )
-        val stableBounds = Rect()
-        newDisplayLayout?.getStableBounds(stableBounds)
 
         val wct = WindowContainerTransaction()
         val userId = userRepositories.current.userId
@@ -2010,6 +2008,14 @@ class DesktopTasksController(
                         updateTaskbarOverlap(displayId, userId, excludeTaskId = taskId)
                         return
                     }
+                    if (taskInfo.windowingMode == WINDOWING_MODE_FREEFORM) {
+                        // Standalone unpinned freeform task (e.g. unpinned while no desk active):
+                        // reorder to back so Minimize never turns into a dead button.
+                        wct.reorder(taskInfo.token, /* onTop= */ false)
+                        transitions.startTransition(TRANSIT_TO_BACK, wct, /* handler= */ null)
+                        updateTaskbarOverlap(displayId, userId, excludeTaskId = taskId)
+                        return
+                    }
                     logW("minimizeTask: desk not found for task: %d", taskId)
                     return
                 }
@@ -2196,12 +2202,11 @@ class DesktopTasksController(
             logI("closeTask(taskId=%d): %s", taskId, CloseTaskResult.CLOSED_DESKTOP)
             return CloseTaskResult.CLOSED_DESKTOP
         }
-        if (
-            task.windowingMode == WINDOWING_MODE_FREEFORM &&
-                task.configuration.windowConfiguration.isAlwaysOnTop
-        ) {
+        if (task.windowingMode == WINDOWING_MODE_FREEFORM) {
             val wct = WindowContainerTransaction()
-            wct.setAlwaysOnTop(task.token, false)
+            if (task.configuration.windowConfiguration.isAlwaysOnTop) {
+                wct.setAlwaysOnTop(task.token, false)
+            }
             wct.removeTask(task.token)
             transitions.startTransition(TRANSIT_CLOSE, wct, null)
             updateTaskbarOverlap(task.displayId, task.userId, excludeTaskId = taskId)
@@ -2378,8 +2383,9 @@ class DesktopTasksController(
             )
         val deactivationRunnable = addMoveToFullscreenChanges(wct, task, willExitDesktop, displayId)
 
-        // We are moving a freeform task to fullscreen, put the home task under the fullscreen task.
-        if (!isDesktopFirstLegacy(displayId)) {
+        // We are moving a freeform task to fullscreen; only lift Home when exiting Desktop Mode so
+        // the active desk stays underneath while Desktop Mode is pinned ON.
+        if (!isDesktopFirstLegacy(displayId) && willExitDesktop) {
             moveHomeTaskToTop(displayId, wct)
             wct.reorder(task.token, /* onTop= */ true)
         }
@@ -2855,7 +2861,13 @@ class DesktopTasksController(
         }
         return Rect().apply {
             left = (stableBounds.left + stableBounds.width() * ratio.left).toInt()
-            top = (stableBounds.top + stableBounds.height() * ratio.top).toInt()
+            // Keep snapped LEFT/RIGHT and full-height top-flush windows flush at top=0.
+            top =
+                if (ratio.top <= 0f && ratio.bottom >= 1f) {
+                    0
+                } else {
+                    (stableBounds.top + stableBounds.height() * ratio.top).toInt()
+                }
             right = (stableBounds.left + stableBounds.width() * ratio.right).toInt()
             bottom = (stableBounds.top + stableBounds.height() * ratio.bottom).toInt()
         }
@@ -3202,6 +3214,16 @@ class DesktopTasksController(
         val repository = userRepositories.getProfile(taskInfo.userId)
         val currentTaskBounds = taskInfo.configuration.windowConfiguration.bounds
         val deskId = repository.getDeskIdForTask(taskInfo.taskId)
+        if (
+            repository.isTaskInFullImmersiveState(taskInfo.taskId) &&
+                interaction.direction == ToggleTaskSizeInteraction.Direction.RESTORE
+        ) {
+            desktopImmersiveController.moveTaskToNonImmersive(
+                taskInfo,
+                DesktopImmersiveController.ExitReason.USER_INTERACTION,
+            )
+            return
+        }
         desktopModeEventLogger.logTaskResizingStarted(
             interaction.resizeTrigger,
             interaction.inputMethod,
@@ -3251,8 +3273,35 @@ class DesktopTasksController(
         desktopScrimController.handleToggleTaskSize(willMaximize, taskInfo, shouldRestoreToSnap)
         val wct = WindowContainerTransaction().setBounds(taskInfo.token, destinationBounds)
         if (willMaximize && taskInfo.configuration.windowConfiguration.isAlwaysOnTop) {
-            // Maximizing a pinned window drops always-on-top so it doesn't trap other windows.
+            // Maximizing a pinned window drops always-on-top and returns it to the active desk
+            // so Minimize/Close remain tracked and it doesn't trap other windows.
             wct.setAlwaysOnTop(taskInfo.token, false)
+            val activeDeskId = repository.getActiveDeskId(taskInfo.displayId)
+            if (activeDeskId != null && desksOrganizer.getDeskIdFromTaskInfo(taskInfo) == null) {
+                desksOrganizer.moveTaskToDesk(wct, activeDeskId, taskInfo)
+                wct.setBounds(taskInfo.token, destinationBounds)
+                wct.reorder(taskInfo.token, /* onTop= */ true)
+                val transition =
+                    transitions.startTransition(TRANSIT_CHANGE, wct, /* handler= */ null)
+                desksTransitionObserver.addPendingTransition(
+                    DeskTransition.AddTaskToDesk(
+                        token = transition,
+                        userId = taskInfo.userId,
+                        displayId = taskInfo.displayId,
+                        deskId = activeDeskId,
+                        taskId = taskInfo.taskId,
+                        taskBounds = destinationBounds,
+                        minimized = false,
+                    )
+                )
+                updateTaskbarOverlap(
+                    taskInfo.displayId,
+                    taskInfo.userId,
+                    pendingTaskId = taskInfo.taskId,
+                    pendingTaskBounds = destinationBounds,
+                )
+                return
+            }
         }
         interaction.uiEvent?.let { uiEvent -> desktopModeUiEventLogger.log(taskInfo, uiEvent) }
         desktopModeEventLogger.logTaskResizingEnded(
@@ -3313,7 +3362,7 @@ class DesktopTasksController(
     fun isMaximizedToStableBoundsEdges(displayId: Int, taskBounds: Rect): Boolean {
         val displayLayout = displayController.getDisplayLayout(displayId) ?: return false
         val stableBounds = Rect().also { displayLayout.getStableBoundsForDesktopMode(it) }
-        return isTaskBoundsEqual(taskBounds, stableBounds)
+        return isTaskMaximizedBounds(taskBounds, stableBounds, displayLayout)
     }
 
     /** Returns if current task bound is snapped to half screen */
@@ -3341,7 +3390,7 @@ class DesktopTasksController(
                 // exclude current task since maximize/restore transition has not taken place yet.
                 .filterNot { taskId -> taskId == excludeTaskId }
                 .any { taskId ->
-                    val taskInfo = shellTaskOrganizer.getRunningTaskInfo(taskId) ?: return false
+                    val taskInfo = shellTaskOrganizer.getRunningTaskInfo(taskId) ?: return@any false
                     logD("taskInfo = %s", taskInfo)
                     val taskBounds = taskInfo.configuration.windowConfiguration.bounds
                     doesTaskMaximizedOrSnapped(displayId, taskBounds)
@@ -3387,7 +3436,7 @@ class DesktopTasksController(
                     !repository.isClosingTaskInDesk(taskId, deskId)
             }
             .any { taskId ->
-                val taskInfo = shellTaskOrganizer.getRunningTaskInfo(taskId) ?: return false
+                val taskInfo = shellTaskOrganizer.getRunningTaskInfo(taskId) ?: return@any false
                 val taskBounds = taskInfo.configuration.windowConfiguration.bounds
                 isMaximizedToStableBoundsEdges(displayId, taskBounds)
             }
@@ -5333,16 +5382,36 @@ class DesktopTasksController(
         val boundsWithinDisplay =
             if (taskTilingState == DesktopTaskTilingState.LEFT) {
                 val dividerBounds = updatedDividerBounds ?: snapController.getDividerBounds(deskId)
+                val rightEdge =
+                    if (
+                        !dividerBounds.isEmpty &&
+                            dividerBounds.left > destStableBounds.left &&
+                            dividerBounds.left < destStableBounds.right
+                    ) {
+                        dividerBounds.left
+                    } else {
+                        destStableBounds.left + destStableBounds.width() / 2
+                    }
                 Rect(
                     destStableBounds.left,
                     0,
-                    dividerBounds.left,
+                    rightEdge,
                     destStableBounds.bottom,
                 )
             } else if (taskTilingState == DesktopTaskTilingState.RIGHT) {
                 val dividerBounds = updatedDividerBounds ?: snapController.getDividerBounds(deskId)
+                val leftEdge =
+                    if (
+                        !dividerBounds.isEmpty &&
+                            dividerBounds.right > destStableBounds.left &&
+                            dividerBounds.right < destStableBounds.right
+                    ) {
+                        dividerBounds.right
+                    } else {
+                        destStableBounds.right - destStableBounds.width() / 2
+                    }
                 Rect(
-                    dividerBounds.right,
+                    leftEdge,
                     0,
                     destStableBounds.right,
                     destStableBounds.bottom,
@@ -6416,17 +6485,30 @@ class DesktopTasksController(
             } else if (
                 taskInfo.displayId == DEFAULT_DISPLAY &&
                     isDesktopModeSettingEnabled(taskInfo.userId) &&
-                    taskInfo.isFreeform
+                    taskInfo.isFreeform &&
+                    taskInfo.configuration.windowConfiguration.isAlwaysOnTop
+            ) {
+                // Keep pinned standalone floating windows out of tiling & Android split-select.
+                return
+            } else if (
+                taskInfo.displayId == DEFAULT_DISPLAY &&
+                    isDesktopModeSettingEnabled(taskInfo.userId) &&
+                    taskInfo.isFreeform &&
+                    !taskInfo.configuration.windowConfiguration.isAlwaysOnTop
             ) {
                 // Inside pinned Desktop Mode, keep split screen inside the desk via half-screen
                 // tiling (toggle LEFT <-> RIGHT) instead of exiting into Android split-select.
                 val displayLayout = displayController.getDisplayLayout(taskInfo.displayId)
                 val stableBounds = Rect().also { displayLayout?.getStableBoundsForDesktopMode(it) }
                 val currentBounds = taskInfo.configuration.windowConfiguration.bounds
+                val deskId = repository.getDeskIdForTask(taskInfo.taskId)
                 val isCurrentlyLeft =
-                    !stableBounds.isEmpty &&
-                        currentBounds.left <= stableBounds.left + 12 &&
-                        currentBounds.right <= stableBounds.centerX() + 40
+                    (deskId != null && repository.getLeftTiledTask(deskId) == taskInfo.taskId) ||
+                        (!stableBounds.isEmpty &&
+                            currentBounds.left <= stableBounds.left + 12 &&
+                            currentBounds.right <= stableBounds.centerX() + 40 &&
+                            currentBounds.top <= stableBounds.top + 12 &&
+                            currentBounds.bottom >= stableBounds.bottom - 12)
                 val targetPosition = if (isCurrentlyLeft) SnapPosition.RIGHT else SnapPosition.LEFT
                 logV("Desktop inline split toggle for task=%d -> %s", taskInfo.taskId, targetPosition)
                 handleInstantSnapResizingTask(
@@ -7381,7 +7463,7 @@ class DesktopTasksController(
         val density = displayCtx.resources.displayMetrics.density
         val displayHeight = displayLayout.height()
         val desktopStableBounds = Rect().also { displayLayout.getStableBoundsForDesktopMode(it) }
-        val taskbarHeightPx = (56f * density).toInt()
+        val taskbarHeightPx = Math.round(56f * density)
         val taskbarTop =
             if (desktopStableBounds.bottom < displayHeight) {
                 desktopStableBounds.bottom
@@ -7468,6 +7550,8 @@ class DesktopTasksController(
         val requestingImmersive = taskInfo.requestingImmersive
         if (
             inImmersive &&
+                taskInfo.isFreeform &&
+                !repository.isClosingTask(taskInfo.taskId) &&
                 !requestingImmersive &&
                 !RecentsTransitionStateListener.isRunning(recentsTransitionState)
         ) {

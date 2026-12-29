@@ -2480,9 +2480,8 @@ class Task extends TaskFragment {
 
         final boolean desktopModePinned = display != null
                 && display.getDisplayId() == DEFAULT_DISPLAY
-                && mAtmService != null && mAtmService.mContext != null
-                && Settings.Secure.getIntForUser(mAtmService.mContext.getContentResolver(),
-                        "desktop_mode_enabled", 0, mUserId) == 1;
+                && mWmService != null
+                && mWmService.isDesktopModePinnedEnabled();
 
         if (desktopModePinned) {
             // In pinned Desktop Mode the status bar auto-hides for top=0 windows (maximized,
@@ -2546,7 +2545,7 @@ class Task extends TaskFragment {
             horizontalDiff = -(overlapLR - (rootTaskBounds.right - bounds.left));
         }
         int verticalDiff = 0;
-        int overlapTB = Math.min(overlapPxY, bounds.width());
+        int overlapTB = Math.min(overlapPxY, bounds.height());
         if (bounds.bottom < (rootTaskBounds.top + overlapTB)) {
             verticalDiff = overlapTB - (bounds.bottom - rootTaskBounds.top);
         } else if (bounds.top > (rootTaskBounds.bottom - overlapTB)) {

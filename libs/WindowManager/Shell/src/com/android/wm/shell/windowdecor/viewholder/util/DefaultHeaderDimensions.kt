@@ -99,7 +99,10 @@ class DefaultHeaderDimensions(private val resources: Resources) : HeaderDimensio
     override val customizableRegionMarginEnd: Int
         get() {
             val numOfButtons = 5
+            // close_window uses 6dp marginEnd vs 2dp for the other buttons (+4dp = 2 * marginEnd).
+            val extraCloseMarginEnd = windowControlButtonMarginEnd * 2
             return (windowControlButtonWidth + windowControlButtonMarginEnd) * numOfButtons +
+                extraCloseMarginEnd +
                 customizableRegionEmptyDragSpace
         }
 
