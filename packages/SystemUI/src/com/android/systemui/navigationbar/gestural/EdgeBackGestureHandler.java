@@ -74,6 +74,7 @@ import android.view.Surface;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.WindowManagerGlobal;
+import android.widget.Toast;
 import android.window.BackEvent;
 
 import androidx.annotation.DimenRes;
@@ -143,6 +144,8 @@ public class EdgeBackGestureHandler {
 
     private static final int MAX_NUM_LOGGED_PREDICTIONS = 10;
     private static final int MAX_NUM_LOGGED_GESTURES = 10;
+    private static final long IMMERSIVE_CONFIRM_WINDOW_MS = 2000L;
+    private long mLastBackConfirmTimeMs = 0L;
 
     public static final boolean DEBUG_MISSING_GESTURE = false;
     public static final String DEBUG_MISSING_GESTURE_TAG = "NoBackGesture";
@@ -326,6 +329,28 @@ public class EdgeBackGestureHandler {
             new NavigationEdgeBackPlugin.BackCallback() {
                 @Override
                 public void triggerBack(boolean isLongPress) {
+                    // Require double back-gesture within 2s while in fullscreen/immersive apps or
+                    // games (including immersive Desktop Mode) to avoid accidental exits.
+                    final boolean isImmersive = !mIsInPip
+                            && (mIsNavBarShownTransiently
+                                    || (mSysUiFlags
+                                            & QuickStepContract.SYSUI_STATE_NAV_BAR_HIDDEN) != 0);
+                    if (isImmersive) {
+                        final long now = SystemClock.uptimeMillis();
+                        if (now - mLastBackConfirmTimeMs > IMMERSIVE_CONFIRM_WINDOW_MS) {
+                            mLastBackConfirmTimeMs = now;
+                            mUiThreadContext.getHandler().post(() -> {
+                                final String lang = java.util.Locale.getDefault().getLanguage();
+                                final String msg = ("in".equals(lang) || "id".equals(lang))
+                                        ? "Geser lagi dalam 2 detik untuk kembali"
+                                        : "Swipe again within 2s to go back";
+                                Toast.makeText(mContext, msg, Toast.LENGTH_SHORT).show();
+                            });
+                            cancelBack();
+                            return;
+                        }
+                        mLastBackConfirmTimeMs = 0L;
+                    }
                     // Notify FalsingManager that an intentional gesture has occurred.
                     mFalsingManager.isFalseTouch(BACK_GESTURE);
                     // Only inject back keycodes when ahead-of-time back dispatching is disabled.

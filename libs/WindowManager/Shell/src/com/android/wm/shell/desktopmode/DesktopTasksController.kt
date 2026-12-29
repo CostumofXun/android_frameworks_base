@@ -3196,6 +3196,10 @@ class DesktopTasksController(
 
         desktopScrimController.handleToggleTaskSize(willMaximize, taskInfo, shouldRestoreToSnap)
         val wct = WindowContainerTransaction().setBounds(taskInfo.token, destinationBounds)
+        if (willMaximize && taskInfo.configuration.windowConfiguration.isAlwaysOnTop) {
+            // Maximizing a pinned window drops always-on-top so it doesn't trap other windows.
+            wct.setAlwaysOnTop(taskInfo.token, false)
+        }
         interaction.uiEvent?.let { uiEvent -> desktopModeUiEventLogger.log(taskInfo, uiEvent) }
         desktopModeEventLogger.logTaskResizingEnded(
             interaction.resizeTrigger,
@@ -6999,6 +7003,22 @@ class DesktopTasksController(
                 }
             }
         } else {
+            val unpinWct = WindowContainerTransaction()
+            var hasPinnedToClear = false
+            shellTaskOrganizer.getRunningTasks(DEFAULT_DISPLAY).forEach { task ->
+                if (
+                    task.userId == userId &&
+                        task.windowingMode == WINDOWING_MODE_FREEFORM &&
+                        task.configuration.windowConfiguration.isAlwaysOnTop
+                ) {
+                    unpinWct.setAlwaysOnTop(task.token, false)
+                    unpinWct.reorder(task.token, /* onTop= */ false)
+                    hasPinnedToClear = true
+                }
+            }
+            if (hasPinnedToClear) {
+                transitions.startTransition(TRANSIT_TO_BACK, unpinWct, /* handler= */ null)
+            }
             val activeDeskId = repository.getActiveDeskId(DEFAULT_DISPLAY) ?: return
             deactivateDesk(
                 deskId = activeDeskId,
@@ -7148,6 +7168,31 @@ class DesktopTasksController(
             if (bounds.bottom > taskbarTop && bounds.top < displayHeight) {
                 overlapped = true
                 break
+            }
+        }
+        if (!overlapped) {
+            for (task in shellTaskOrganizer.getRunningTasks(displayId)) {
+                if (task.taskId == excludeTaskId || repository.isClosingTask(task.taskId)) continue
+                if (!task.isVisible || DesktopWallpaperActivity.isWallpaperTask(task)) continue
+                if (task.userId != userId) continue
+                val isGeminiFloaty =
+                    task.topActivity?.className?.contains("FloatyActivity") == true ||
+                        task.baseActivity?.className?.contains("FloatyActivity") == true
+                val isStandaloneFloating =
+                    task.windowingMode == WINDOWING_MODE_FREEFORM &&
+                        (task.configuration.windowConfiguration.isAlwaysOnTop ||
+                            isStandaloneFreeformTask(task))
+                if (!isGeminiFloaty && !isStandaloneFloating) continue
+                val bounds =
+                    if (task.taskId == pendingTaskId && pendingTaskBounds != null) {
+                        pendingTaskBounds
+                    } else {
+                        task.configuration.windowConfiguration.bounds
+                    }
+                if (isGeminiFloaty || (bounds.bottom > taskbarTop && bounds.top < displayHeight)) {
+                    overlapped = true
+                    break
+                }
             }
         }
         desktopRemoteListener.onTaskbarOverlapChanged(displayId, overlapped)

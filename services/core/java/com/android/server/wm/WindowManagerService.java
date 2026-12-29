@@ -4714,8 +4714,8 @@ public class WindowManagerService extends IWindowManager.Stub
 
     private void requestAssistScreenshotInternal(final IAssistDataReceiver receiver,
             int displayId) {
-        final ScreenshotHardwareBuffer shb = takeAssistScreenshot(/* predicate= */ null,
-                displayId);
+        final ScreenshotHardwareBuffer shb = takeAssistScreenshot(
+                WindowManagerService::isAssistScreenshotWindowAllowed, displayId);
         final Bitmap bm = shb != null ? shb.asBitmap() : null;
         FgThread.getHandler().post(() -> {
             try {
@@ -4723,6 +4723,18 @@ public class WindowManagerService extends IWindowManager.Stub
             } catch (RemoteException e) {
             }
         });
+    }
+
+    private static boolean isAssistScreenshotWindowAllowed(WindowState win) {
+        switch (win.getWindowType()) {
+            case LayoutParams.TYPE_STATUS_BAR:
+            case LayoutParams.TYPE_NAVIGATION_BAR:
+            case LayoutParams.TYPE_NAVIGATION_BAR_PANEL:
+            case LayoutParams.TYPE_POINTER:
+                return false;
+            default:
+                return true;
+        }
     }
 
     @Nullable
@@ -9596,8 +9608,8 @@ public class WindowManagerService extends IWindowManager.Stub
         @Override
         public ScreenshotHardwareBuffer takeAssistScreenshot() {
             // WMS.takeAssistScreenshot takes care of the locking.
-            return WindowManagerService.this.takeAssistScreenshot(/* predicate */ null,
-                    DEFAULT_DISPLAY);
+            return WindowManagerService.this.takeAssistScreenshot(
+                    WindowManagerService::isAssistScreenshotWindowAllowed, DEFAULT_DISPLAY);
         }
 
         @Override
