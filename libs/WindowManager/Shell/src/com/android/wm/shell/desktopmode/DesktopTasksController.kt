@@ -8009,7 +8009,7 @@ class DesktopTasksController(
         private const val CATEGORY_STANDALONE_FREEFORM =
             "com.libremobileos.sidebar.category.STANDALONE_FREEFORM"
 
-        private fun isStandaloneFreeformTask(task: RunningTaskInfo): Boolean =
+        internal fun isStandaloneFreeformTask(task: TaskInfo): Boolean =
             task.baseIntent?.hasCategory(CATEGORY_STANDALONE_FREEFORM) == true ||
                 task.baseIntent?.getBooleanExtra(EXTRA_STANDALONE_FREEFORM, false) == true
 

@@ -66,10 +66,15 @@ class FreeformFallbackTransitionObserver(
         for (change in potentialOrphanFreeformChanges) {
             val taskInfo = change.taskInfo ?: continue
             val repository = desktopUserRepositories.getProfile(taskInfo.userId)
-            // Ignore change if task is pinned or associated with a desk already.
+            // Ignore change if task is pinned, always-on-top, standalone floating (Sidebar /
+            // Android-mode drag with Desktop Mode OFF), or associated with a desk already.
             if (
                 repository.isActiveTask(taskInfo.taskId) ||
-                    pinnedLayerController.orElse(null)?.isPinned(taskInfo.taskId) ?: false
+                    pinnedLayerController.orElse(null)?.isPinned(taskInfo.taskId) == true ||
+                    taskInfo.configuration.windowConfiguration.isAlwaysOnTop ||
+                    DesktopTasksController.isStandaloneFreeformTask(taskInfo) ||
+                    (!deskTasksController.isDesktopModeSettingEnabled(taskInfo.userId) &&
+                        !repository.isAnyDeskActive(taskInfo.displayId))
             ) {
                 continue
             }
