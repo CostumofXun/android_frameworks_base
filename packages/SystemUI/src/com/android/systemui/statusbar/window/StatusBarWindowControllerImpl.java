@@ -33,14 +33,19 @@ import android.graphics.Insets;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.os.Binder;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.RemoteException;
 import android.os.Trace;
 import android.util.Log;
+import android.view.Choreographer;
 import android.view.Display;
 import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.IWindowManager;
+import android.view.InputEvent;
 import android.view.InsetsFrameProvider;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
@@ -56,12 +61,15 @@ import com.android.systemui.log.LogBuffer;
 import com.android.systemui.log.MultiDisplayStatusBarLogger;
 import com.android.systemui.log.core.LogLevel;
 import com.android.systemui.res.R;
+import com.android.systemui.shared.system.InputChannelCompat.InputEventReceiver;
+import com.android.systemui.shared.system.InputMonitorCompat;
 import com.android.systemui.statusbar.data.repository.StatusBarConfigurationController;
 import com.android.systemui.statusbar.layout.StatusBarContentInsetsProvider;
 import com.android.systemui.statusbar.policy.ConfigurationController;
 import com.android.systemui.statusbar.window.StatusBarWindowModule.InternalWindowViewInflater;
 import com.android.systemui.unfold.UnfoldTransitionProgressProvider;
 import com.android.systemui.unfold.util.JankMonitorTransitionProgressListener;
+import com.android.wm.shell.desktopmode.DesktopStatusBarVisibilityState;
 
 import dagger.assisted.Assisted;
 import dagger.assisted.AssistedFactory;
@@ -95,6 +103,46 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController 
     private WindowManager.LayoutParams mLp;
     private final WindowManager.LayoutParams mLpChanged;
     private final Binder mInsetsSourceOwner = new Binder();
+
+    // Auto-hide state for maximized/top-overlapping desktop windows and immersive fullscreen apps.
+    private static final long DESKTOP_AUTO_HIDE_ANIM_MS = 180L;
+    private static final long DESKTOP_REVEAL_TIMEOUT_MS = 3500L;
+    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+    private boolean mDesktopAutoHidden;
+    private boolean mDesktopTransientRevealed;
+    private boolean mDesktopEffectivelyHidden;
+    private InputMonitorCompat mRevealInputMonitor;
+    private InputEventReceiver mRevealInputReceiver;
+    private boolean mRevealSwipeTracking;
+    private float mRevealSwipeStartX;
+    private float mRevealSwipeStartY;
+    private final Runnable mRevealTimeoutRunnable = () -> {
+        if (!mDesktopAutoHidden
+                || mCurrentState.mForceStatusBarVisible
+                || mCurrentState.mIsLaunchAnimationRunning
+                || mCurrentState.mOngoingProcessRequiresStatusBarVisible) {
+            return;
+        }
+        mDesktopTransientRevealed = false;
+        updateDesktopAutoHideState();
+    };
+    private final DesktopStatusBarVisibilityState.Listener mDesktopStatusBarListener =
+            (displayId, shouldHide) -> {
+                if (displayId != mDisplayId) {
+                    return;
+                }
+                mMainHandler.post(() -> {
+                    if (mDesktopAutoHidden == shouldHide) {
+                        return;
+                    }
+                    mDesktopAutoHidden = shouldHide;
+                    if (!shouldHide) {
+                        mDesktopTransientRevealed = false;
+                        mMainHandler.removeCallbacks(mRevealTimeoutRunnable);
+                    }
+                    updateDesktopAutoHideState();
+                });
+            };
 
     private final ConfigurationController.ConfigurationListener mConfigurationListener =
             new ConfigurationController.ConfigurationListener() {
@@ -191,11 +239,18 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController 
         mContentInsetsProvider.addCallback(this::calculateStatusBarLocationsForAllRotations);
         calculateStatusBarLocationsForAllRotations();
         mIsAttached = true;
+        DesktopStatusBarVisibilityState.addListener(mDesktopStatusBarListener);
         apply(mCurrentState);
     }
 
     @Override
     public void stop() {
+        DesktopStatusBarVisibilityState.removeListener(mDesktopStatusBarListener);
+        mMainHandler.removeCallbacks(mRevealTimeoutRunnable);
+        disposeRevealInputMonitor();
+        mDesktopAutoHidden = false;
+        mDesktopTransientRevealed = false;
+        mDesktopEffectivelyHidden = false;
         try {
             mWindowManager.removeView(mStatusBarWindowView);
             mMultiDisplayLogger.logStatusBarWindowRemoved(mDisplayId);
@@ -411,6 +466,109 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController 
         if (mLp != null && mLp.copyFrom(mLpChanged) != 0) {
             mWindowManager.updateViewLayout(mStatusBarWindowView, mLp);
         }
+        updateDesktopAutoHideState();
+    }
+
+    private void updateDesktopAutoHideState() {
+        if (!mIsAttached) {
+            return;
+        }
+        final boolean forcedVisible = mCurrentState.mForceStatusBarVisible
+                || mCurrentState.mIsLaunchAnimationRunning
+                || mCurrentState.mOngoingProcessRequiresStatusBarVisible;
+        final boolean shouldHide = mDesktopAutoHidden && !mDesktopTransientRevealed && !forcedVisible;
+        if (shouldHide == mDesktopEffectivelyHidden) {
+            return;
+        }
+        mDesktopEffectivelyHidden = shouldHide;
+        if (shouldHide) {
+            mLpChanged.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            mStatusBarWindowView.animate()
+                    .translationY(-Math.max(mBarHeight, mStatusBarWindowView.getHeight()))
+                    .alpha(0f)
+                    .setDuration(DESKTOP_AUTO_HIDE_ANIM_MS)
+                    .start();
+            startRevealInputMonitor();
+        } else {
+            disposeRevealInputMonitor();
+            mLpChanged.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            mStatusBarWindowView.animate()
+                    .translationY(0f)
+                    .alpha(1f)
+                    .setDuration(DESKTOP_AUTO_HIDE_ANIM_MS)
+                    .start();
+        }
+        if (mLp != null && mLp.copyFrom(mLpChanged) != 0) {
+            mWindowManager.updateViewLayout(mStatusBarWindowView, mLp);
+        }
+    }
+
+    private void startRevealInputMonitor() {
+        if (mRevealInputMonitor != null) {
+            return;
+        }
+        try {
+            mRevealInputMonitor = new InputMonitorCompat("DesktopStatusBarReveal", mDisplayId);
+            mRevealInputReceiver = mRevealInputMonitor.getInputReceiver(
+                    Looper.getMainLooper(),
+                    Choreographer.getInstance(),
+                    this::onRevealInputEvent);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to start desktop status bar reveal input monitor", t);
+            disposeRevealInputMonitor();
+        }
+    }
+
+    private void disposeRevealInputMonitor() {
+        mRevealSwipeTracking = false;
+        if (mRevealInputReceiver != null) {
+            mRevealInputReceiver.dispose();
+            mRevealInputReceiver = null;
+        }
+        if (mRevealInputMonitor != null) {
+            mRevealInputMonitor.dispose();
+            mRevealInputMonitor = null;
+        }
+    }
+
+    private void onRevealInputEvent(InputEvent ev) {
+        if (!(ev instanceof MotionEvent) || !mDesktopEffectivelyHidden) {
+            return;
+        }
+        final MotionEvent me = (MotionEvent) ev;
+        final float density = mContext.getResources().getDisplayMetrics().density;
+        final float edgeSlopPx = 16f * density;
+        final float triggerDyPx = 12f * density;
+        switch (me.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                mRevealSwipeTracking = me.getY() <= edgeSlopPx;
+                mRevealSwipeStartX = me.getX();
+                mRevealSwipeStartY = me.getY();
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (mRevealSwipeTracking) {
+                    final float dy = me.getY() - mRevealSwipeStartY;
+                    final float dx = Math.abs(me.getX() - mRevealSwipeStartX);
+                    if (dy >= triggerDyPx && dx < dy * 1.5f) {
+                        mRevealSwipeTracking = false;
+                        revealStatusBarTemporarily();
+                    }
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                mRevealSwipeTracking = false;
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void revealStatusBarTemporarily() {
+        mDesktopTransientRevealed = true;
+        mMainHandler.removeCallbacks(mRevealTimeoutRunnable);
+        mMainHandler.postDelayed(mRevealTimeoutRunnable, DESKTOP_REVEAL_TIMEOUT_MS);
+        updateDesktopAutoHideState();
     }
 
     private static class State {

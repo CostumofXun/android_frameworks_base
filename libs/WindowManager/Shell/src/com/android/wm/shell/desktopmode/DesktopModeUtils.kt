@@ -187,8 +187,9 @@ fun calculateMaximizeBounds(displayLayout: DisplayLayout, taskInfo: RunningTaskI
     val stableBounds = Rect()
     displayLayout.getStableBounds(stableBounds)
     if (taskInfo.isResizeable) {
-        // if resizable then expand to entire stable bounds (full display minus insets)
-        return Rect(stableBounds)
+        // Expand edge-to-edge so auto-hiding both the status bar and taskbar leaves zero blank
+        // strips and zero overlap with the compact 32dp window header.
+        return Rect(stableBounds.left, 0, stableBounds.right, displayLayout.height())
     } else {
         // if non-resizable then calculate max bounds according to aspect ratio
         val activityAspectRatio = calculateAspectRatio(taskInfo)
@@ -294,15 +295,15 @@ fun isTaskMaximized(taskInfo: RunningTaskInfo, displayLayout: DisplayLayout): Bo
         isTaskMaximizedBounds(currentTaskBounds, stableBounds, displayLayout)
     } else {
         isTaskWidthOrHeightEqual(currentTaskBounds, stableBounds) ||
-            (currentTaskBounds.top == stableBounds.top &&
+            (currentTaskBounds.top in 0..stableBounds.top &&
                 currentTaskBounds.bottom >= stableBounds.bottom &&
                 currentTaskBounds.bottom <= displayLayout.height())
     }
 }
 
 /**
- * Returns true if [taskBounds] match [stableBounds], or still span full width from
- * [stableBounds.top] into the taskbar auto-hide zone ([stableBounds.bottom]..displayHeight).
+ * Returns true if [taskBounds] match [stableBounds], or span full width with top/bottom inside
+ * the auto-hide zones (`0..stableBounds.top` and `stableBounds.bottom..displayHeight`).
  */
 fun isTaskMaximizedBounds(
     taskBounds: Rect,
@@ -312,7 +313,7 @@ fun isTaskMaximizedBounds(
     if (isTaskBoundsEqual(taskBounds, stableBounds)) return true
     return taskBounds.left == stableBounds.left &&
         taskBounds.right == stableBounds.right &&
-        taskBounds.top == stableBounds.top &&
+        taskBounds.top in 0..stableBounds.top &&
         taskBounds.bottom >= stableBounds.bottom &&
         taskBounds.bottom <= displayLayout.height()
 }
