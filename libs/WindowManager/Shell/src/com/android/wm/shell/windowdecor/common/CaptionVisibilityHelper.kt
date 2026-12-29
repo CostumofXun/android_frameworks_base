@@ -154,9 +154,14 @@ class CaptionVisibilityHelper(
             return false
         }
 
+        // Keep window header & drag/resize controls on freeform always-on-top (pinned) windows;
+        // only suppress captions for PiP and bubble always-on-top tasks.
+        val isAllowedAlwaysOnTop =
+            !taskInfo.configuration.windowConfiguration.isAlwaysOnTop ||
+                taskInfo.windowingMode == WindowConfiguration.WINDOWING_MODE_FREEFORM
         return desktopState.canEnterDesktopModeOrShowAppHandle &&
             taskInfo.windowingMode != WindowConfiguration.WINDOWING_MODE_PINNED &&
-            !taskInfo.configuration.windowConfiguration.isAlwaysOnTop &&
+            isAllowedAlwaysOnTop &&
             !taskInfo.isBubble()
     }
 

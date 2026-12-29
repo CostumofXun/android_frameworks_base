@@ -1938,6 +1938,45 @@ class DesktopTasksController(
         val deskId =
             repository.getDeskIdForTask(taskId)
                 ?: run {
+                    // Handle minimizing pinned/standalone freeform tasks (not currently in a desk).
+                    if (taskInfo.configuration.windowConfiguration.isAlwaysOnTop) {
+                        val activeDeskId = repository.getActiveDeskId(displayId)
+                        wct.setAlwaysOnTop(taskInfo.token, false)
+                        if (activeDeskId != null) {
+                            desksOrganizer.moveTaskToDesk(
+                                wct,
+                                activeDeskId,
+                                taskInfo,
+                                minimized = true,
+                            )
+                            val transition =
+                                transitions.startTransition(
+                                    TRANSIT_TO_BACK,
+                                    wct,
+                                    /* handler= */ null,
+                                )
+                            desksTransitionObserver.addPendingTransition(
+                                DeskTransition.AddTaskToDesk(
+                                    token = transition,
+                                    userId = userId,
+                                    displayId = displayId,
+                                    deskId = activeDeskId,
+                                    taskId = taskId,
+                                    taskBounds = null,
+                                    minimized = true,
+                                )
+                            )
+                        } else {
+                            wct.reorder(taskInfo.token, /* onTop= */ false)
+                            transitions.startTransition(
+                                TRANSIT_TO_BACK,
+                                wct,
+                                /* handler= */ null,
+                            )
+                        }
+                        updateTaskbarOverlap(displayId, userId, excludeTaskId = taskId)
+                        return
+                    }
                     logW("minimizeTask: desk not found for task: %d", taskId)
                     return
                 }
@@ -3960,6 +3999,14 @@ class DesktopTasksController(
                             .getProfile(triggerTask.userId)
                             .isAnyDeskActive(triggerTask.displayId) &&
                             isStandaloneFreeformTask(triggerTask)
+                    ) &&
+                    !(
+                        triggerTask.displayId == DEFAULT_DISPLAY &&
+                            isDesktopModeSettingEnabled(triggerTask.userId) &&
+                            triggerTask.activityType == ACTIVITY_TYPE_STANDARD &&
+                            !triggerTask.isTopActivityNoDisplay &&
+                            !DesktopWallpaperActivity.isWallpaperTask(triggerTask) &&
+                            triggerTask.baseActivity?.packageName != "com.android.systemui"
                     ) ->
                     handleIncompatibleTaskLaunch(triggerTask, transition)
                 // Check if a desktop task was requested to enter/exit fullscreen from the client.
@@ -4828,8 +4875,14 @@ class DesktopTasksController(
 
         // We're in touch-first mode.
         val isAnyDeskActive = isAnyDeskActive(task.displayId, task.userId)
-        logV("shouldFullscreenTaskLaunchSwitchToDesktop, isAnyDeskActive=%b", isAnyDeskActive)
-        return isAnyDeskActive
+        val forcedBySetting =
+            task.displayId == DEFAULT_DISPLAY && isDesktopModeSettingEnabled(task.userId)
+        logV(
+            "shouldFullscreenTaskLaunchSwitchToDesktop, isAnyDeskActive=%b forcedBySetting=%b",
+            isAnyDeskActive,
+            forcedBySetting,
+        )
+        return isAnyDeskActive || forcedBySetting
     }
 
     /**
@@ -6334,12 +6387,16 @@ class DesktopTasksController(
             return true
         }
 
-        val indicator = getVisualIndicator() ?: return true
+        val indicator = getVisualIndicator()
         val indicatorType =
-            indicator.updateIndicatorType(
-                motionEvent.displayId,
-                PointF(inputCoordinate.x, currentDragBounds.top.toFloat()),
-            )
+            if (taskInfo.configuration.windowConfiguration.isAlwaysOnTop || indicator == null) {
+                IndicatorType.NO_INDICATOR
+            } else {
+                indicator.updateIndicatorType(
+                    motionEvent.displayId,
+                    PointF(inputCoordinate.x, currentDragBounds.top.toFloat()),
+                )
+            }
 
         var needDragIndicatorCleanup = true
         when (indicatorType) {
@@ -6961,6 +7018,7 @@ class DesktopTasksController(
      * above fullscreen games/apps and Home. When unpinned while a desk is active, move back into it.
      */
     fun toggleTaskAlwaysOnTop(taskInfo: RunningTaskInfo) {
+        releaseVisualIndicator()
         val displayId = taskInfo.displayId
         val userId = taskInfo.userId
         val repository = userRepositories.getProfile(userId)

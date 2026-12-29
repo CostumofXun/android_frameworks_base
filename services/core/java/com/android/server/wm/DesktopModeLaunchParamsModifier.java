@@ -31,11 +31,13 @@ import static com.android.server.wm.LaunchParamsUtil.getPreferredLaunchTaskDispl
 
 import android.annotation.NonNull;
 import android.annotation.Nullable;
+import android.app.ActivityManager;
 import android.app.ActivityOptions;
 import android.app.WindowConfiguration;
 import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.graphics.Rect;
+import android.provider.Settings;
 import android.util.Slog;
 import android.view.Display;
 import android.window.DesktopExperienceFlags;
@@ -119,12 +121,18 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
         }
 
         boolean hasLaunchWindowingMode = false;
+        final int userId = activity != null ? activity.mUserId
+                : (task != null ? task.mUserId : ActivityManager.getCurrentUser());
+        final boolean desktopModeForced = display.getDisplayId() == Display.DEFAULT_DISPLAY
+                && isDesktopModeSettingEnabled(userId);
         final boolean inDesktopMode = suggestedDisplayArea.inFreeformWindowingMode()
-                || suggestedDisplayArea.getTopMostVisibleFreeformActivity() != null;
-        appendLog("inDesktopMode=" + inDesktopMode);
+                || suggestedDisplayArea.getTopMostVisibleFreeformActivity() != null
+                || desktopModeForced;
+        appendLog("inDesktopMode=" + inDesktopMode + " forced=" + desktopModeForced);
         final boolean isStandaloneFreeform = isStandaloneFreeformLaunch(task, activity, request);
+        final boolean hardExempt = isHardExemptFromDesktop(activity, task, userId);
         if (task == null && (isRequestingFreeformWindowMode(null, options) || inDesktopMode)) {
-            if (activity != null && !isStandaloneFreeform) {
+            if (activity != null && !isStandaloneFreeform && !desktopModeForced) {
                 if (mDesktopModeCompatPolicy.isTopActivityExemptFromDesktopWindowing(
                         activity.mActivityComponent, activity.isNoDisplay(),
                         !activity.occludesParent(), /* numActivities */ 1, activity.mUserId,
@@ -139,6 +147,10 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
                     outParams.mWindowingMode = WINDOWING_MODE_FULLSCREEN;
                     return RESULT_DONE;
                 }
+            } else if (activity != null && desktopModeForced && !hardExempt) {
+                outParams.mWindowingMode = WINDOWING_MODE_FREEFORM;
+                appendLog("forced-desktop-freeform");
+                return RESULT_DONE;
             }
             if (options != null) {
                 final int windowingMode = options.getLaunchWindowingMode();
@@ -187,17 +199,23 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
 
         boolean requestFullscreen = options != null
                 && options.getLaunchWindowingMode() == WINDOWING_MODE_FULLSCREEN;
-        if (requestFullscreen) {
+        if (requestFullscreen && (!desktopModeForced || hardExempt)) {
             appendLog("respecting fullscreen activity option");
             outParams.mWindowingMode = WINDOWING_MODE_FULLSCREEN;
             return RESULT_DONE;
+        }
+        if (requestFullscreen && desktopModeForced && !hardExempt) {
+            requestFullscreen = false;
+            outParams.mWindowingMode = WINDOWING_MODE_FREEFORM;
+            hasLaunchWindowingMode = true;
+            appendLog("overriding fullscreen option to freeform while desktop mode forced");
         }
 
         // If activity is null attempt to use task top activity if available.
         final ActivityRecord targetActivity = activity != null ? activity
                 : task.getTopMostActivity();
 
-        if (targetActivity != null && !isStandaloneFreeform) {
+        if (targetActivity != null && !isStandaloneFreeform && !desktopModeForced) {
             final boolean isActivityStackTransparent = !task.forAllActivities(r ->
                     (r.occludesParent())) && !targetActivity.occludesParent();
             final AtomicInteger numActivities = new AtomicInteger(1);
@@ -366,9 +384,34 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
         //  activity will also enter desktop mode. On this same relationship, we can also assume
         //  if there are not visible freeform tasks but a freeform activity is now launching, it
         //  will force the device into desktop mode.
+        final boolean isForced =
+                taskDisplayArea.mDisplayContent.getDisplayId() == Display.DEFAULT_DISPLAY
+                        && isDesktopModeSettingEnabled(task.mUserId);
+        if (isForced && task.isActivityTypeStandard()
+                && !isHardExemptFromDesktop(null, task, task.mUserId)) {
+            return true;
+        }
         final Task visibleFreeformTask = task.getDisplayContent().getTask(
                 t -> t.inFreeformWindowingMode() && t.isVisibleRequested() && !t.isAlwaysOnTop());
         return visibleFreeformTask != null;
+    }
+
+    private boolean isDesktopModeSettingEnabled(int userId) {
+        return Settings.Secure.getIntForUser(
+                mContext.getContentResolver(), "desktop_mode_enabled", 0, userId) == 1;
+    }
+
+    private boolean isHardExemptFromDesktop(@Nullable ActivityRecord activity,
+            @Nullable Task task, int userId) {
+        final ActivityRecord target = activity != null ? activity
+                : (task != null ? task.getTopMostActivity() : null);
+        if (target == null) return false;
+        if (target.isNoDisplay() || !target.isActivityTypeStandard()) return true;
+        final String pkg = target.mActivityComponent != null
+                ? target.mActivityComponent.getPackageName() : null;
+        if (pkg == null || "com.android.systemui".equals(pkg)) return true;
+        return mDesktopModeCompatPolicy.isPartOfDefaultHomePackageOrNoHomeAvailable(
+                pkg, userId, target.mActivityComponent.getClassName());
     }
 
     private static boolean isStandaloneFreeformLaunch(

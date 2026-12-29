@@ -176,6 +176,8 @@ public class DesktopModeTouchEventListener
         if (id == R.id.desktop_mode_caption) return "desktop_mode_caption";
         if (id == R.id.maximize_window) return "maximize_window";
         if (id == R.id.minimize_window) return "minimize_window";
+        if (id == R.id.pin_window) return "pin_window";
+        if (id == R.id.hangup_window) return "hangup_window";
         if (id == R.id.open_menu_button) return "open_menu_button";
         return "unknown";
     }
@@ -228,6 +230,10 @@ public class DesktopModeTouchEventListener
             }
         } else if (id == R.id.minimize_window) {
             mWindowDecorationActions.onMinimize(decoration.getTaskInfo());
+        } else if (id == R.id.pin_window) {
+            mWindowDecorationActions.onToggleAlwaysOnTop(decoration.getTaskInfo());
+        } else if (id == R.id.hangup_window) {
+            mWindowDecorationActions.onHangUp(decoration.getTaskInfo());
         }
     }
 
@@ -263,7 +269,8 @@ public class DesktopModeTouchEventListener
 
         if (id != R.id.caption_handle && id != R.id.desktop_mode_caption
                 && id != R.id.open_menu_button && id != R.id.close_window
-                && id != R.id.maximize_window && id != R.id.minimize_window) {
+                && id != R.id.maximize_window && id != R.id.minimize_window
+                && id != R.id.pin_window && id != R.id.hangup_window) {
             WdLog.motionEventLogD(TAG, mTaskId, "%s(%s) unsupported view, ignoring", tag,
                     viewName);
             return null;
@@ -526,7 +533,8 @@ public class DesktopModeTouchEventListener
         }
 
         final boolean touchingButton = (id == R.id.close_window || id == R.id.maximize_window
-                || id == R.id.open_menu_button || id == R.id.minimize_window);
+                || id == R.id.open_menu_button || id == R.id.minimize_window
+                || id == R.id.pin_window || id == R.id.hangup_window);
         final DesktopRepository desktopRepository = mDesktopUserRepositories.getProfile(
                 taskInfo.userId);
         final boolean dragAllowed =
