@@ -745,6 +745,15 @@ class DesktopTasksController(
         // disconnect, return here as we don't need to worry about handling desk
         // removal/deactivation.
         if (displayController.getDisplay(displayId) == null) return
+        // Keep Desktop Mode active across Recents/Overview entry & exit while user pinned it ON.
+        if (displayId == DEFAULT_DISPLAY && isDesktopModeSettingEnabled(userId)) {
+            logV(
+                "onRecentsInDesktopAnimationFinishing: keeping desk=%d active (pinned ON)",
+                activeDeskIdOnRecentsStart,
+            )
+            snapController.onRecentsAnimationEndedToSameDesk()
+            return
+        }
         // At this point the recents transition is either finishing to home, to another non-desktop
         // task or to a different desk than the one that was active when recents started. For all
         // of those the desk that was active needs to be deactivated.
@@ -4333,6 +4342,32 @@ class DesktopTasksController(
         // user-switch is known by SysUI/Shell, so don't use the "current" repository.
         val repository = userRepositories.getProfile(task.userId)
         val activeDeskId = repository.getActiveDeskId(task.displayId) ?: return null
+        // DeX/Linux-style Home: while Desktop Mode is explicitly enabled, minimize expanded desk
+        // windows into the dock instead of exiting Desktop Mode.
+        if (task.displayId == DEFAULT_DISPLAY && isDesktopModeSettingEnabled(task.userId)) {
+            val wct = WindowContainerTransaction()
+            val minimizedIds = mutableListOf<Int>()
+            repository.getExpandedTasksIdsInDeskOrdered(activeDeskId).forEach { expandedId ->
+                if (repository.isClosingTask(expandedId)) return@forEach
+                val expandedInfo = shellTaskOrganizer.getRunningTaskInfo(expandedId) ?: return@forEach
+                snapController.removeTaskIfTiled(task.displayId, expandedId)
+                desksOrganizer.minimizeTask(wct, activeDeskId, expandedInfo)
+                minimizedIds.add(expandedId)
+            }
+            if (minimizedIds.isNotEmpty()) {
+                val minimizeTransition =
+                    transitions.startTransition(TRANSIT_TO_BACK, wct, /* handler= */ null)
+                minimizedIds.forEach { id ->
+                    addPendingMinimizeTransition(
+                        minimizeTransition,
+                        id,
+                        MinimizeReason.KEY_GESTURE,
+                    )
+                }
+                updateTaskbarOverlap(task.displayId, task.userId)
+            }
+            return null
+        }
         val wct = WindowContainerTransaction()
         // TODO: b/393978539 - desktop-first displays may need to keep the desk active.
         // TODO: b/415381304 - pass in the correct |userId| to |performDesktopExitCleanUp| to
@@ -7602,6 +7637,16 @@ class DesktopTasksController(
                                 return
                             }
                             displayIdToScheduledDeactivations[displayId]?.forEach { request ->
+                                if (
+                                    displayId == DEFAULT_DISPLAY &&
+                                        controller.isDesktopModeSettingEnabled(request.userId)
+                                ) {
+                                    logV(
+                                        "onOverviewHidden: keeping desk=%d active (pinned ON)",
+                                        request.deskId,
+                                    )
+                                    return@forEach
+                                }
                                 logV("onOverviewHidden: deactivating desk request=%s", request)
                                 controller.deactivateDesk(
                                     deskId = request.deskId,
