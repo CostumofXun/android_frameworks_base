@@ -50,6 +50,7 @@ import com.android.server.wm.LaunchParamsController.DefaultLaunchParamsModifier;
 import com.android.window.flags.Flags;
 
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -416,11 +417,17 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
         final boolean isActivityStackTransparent;
         final int numActivities;
         if (task != null) {
-            isActivityStackTransparent = !task.forAllActivities(ActivityRecord::occludesParent)
-                    && !target.occludesParent();
-            final AtomicInteger count = new AtomicInteger(1);
-            task.forAllActivities(r -> count.incrementAndGet());
-            numActivities = count.get();
+            final AtomicBoolean hasOpaque = new AtomicBoolean(false);
+            final AtomicInteger count = new AtomicInteger(
+                    activity != null && activity.getTask() != task ? 1 : 0);
+            task.forAllActivities(r -> {
+                if (r.occludesParent()) {
+                    hasOpaque.set(true);
+                }
+                count.incrementAndGet();
+            });
+            isActivityStackTransparent = !hasOpaque.get() && !target.occludesParent();
+            numActivities = count.get() > 0 ? count.get() : 1;
         } else {
             isActivityStackTransparent = !target.occludesParent();
             numActivities = 1;
