@@ -308,7 +308,7 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
 
         if ((options == null || options.getLaunchBounds() == null) && task.hasOverrideBounds()) {
             final Rect overrideTaskBounds = task.getRequestedOverrideBounds();
-            if (areTaskBoundsValidForDisplay(overrideTaskBounds, display)) {
+            if (areTaskBoundsValidForDisplay(overrideTaskBounds, display, desktopModeForced)) {
                 // We are in desktop, return result done to prevent other modifiers from
                 // modifying exiting task bounds or resolved windowing mode.
                 outParams.mBounds.set(overrideTaskBounds);
@@ -324,7 +324,8 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
         // A trampoline that ran in full screen, as one exempt from desktop windowing, has the
         // display's bounds: a window opened with them is pushed below the status bar and runs
         // past the taskbar and the screen's bottom edge, and its restore size keeps them (#648).
-        if (inheritedBounds != null && !areTaskBoundsValidForDisplay(inheritedBounds, display)) {
+        if (inheritedBounds != null
+                && !areTaskBoundsValidForDisplay(inheritedBounds, display, desktopModeForced)) {
             appendLog("not inheriting bounds outside the stable bounds=" + inheritedBounds);
         } else if (inheritedBounds != null) {
             appendLog("inheriting bounds from existing closing instance");
@@ -711,9 +712,15 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
      * Returns true if the given bounds are within the stables bounds of a given display.
      */
     private boolean areTaskBoundsValidForDisplay(@NonNull Rect taskBounds,
-            @NonNull DisplayContent displayContent) {
+            @NonNull DisplayContent displayContent, boolean allowTopZero) {
         final Rect displayStableBounds = new Rect();
         displayContent.getStableRect(displayStableBounds);
+        if (allowTopZero) {
+            // In pinned Desktop Mode the status bar auto-hides for top=0 windows (maximized,
+            // tiled L/R, or dragged to top edge), so top=0..stableBounds.bottom is valid while
+            // fullscreen trampoline bounds (bottom > stableBounds.bottom) are still rejected.
+            displayStableBounds.top = displayContent.getBounds().top;
+        }
         return displayStableBounds.contains(taskBounds);
     }
 
