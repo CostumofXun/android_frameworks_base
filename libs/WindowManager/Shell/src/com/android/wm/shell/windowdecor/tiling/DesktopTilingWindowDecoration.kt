@@ -965,7 +965,7 @@ class DesktopTilingWindowDecoration(
                     } else {
                         rightTiledTask.bounds.left - dividerWidth
                     }
-                Rect(stableBounds.left, stableBounds.top, rightBound, stableBounds.bottom)
+                Rect(stableBounds.left, 0, rightBound, stableBounds.bottom)
             }
 
             SnapPosition.RIGHT -> {
@@ -975,7 +975,7 @@ class DesktopTilingWindowDecoration(
                     } else {
                         leftTiledTask.bounds.right + dividerWidth
                     }
-                Rect(leftBound, stableBounds.top, stableBounds.right, stableBounds.bottom)
+                Rect(leftBound, 0, stableBounds.right, stableBounds.bottom)
             }
         }
     }

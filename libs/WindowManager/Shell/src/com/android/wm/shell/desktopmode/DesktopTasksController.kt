@@ -3588,7 +3588,7 @@ class DesktopTasksController(
             SnapPosition.LEFT -> {
                 Rect(
                     stableBounds.left,
-                    stableBounds.top,
+                    0,
                     stableBounds.left + destinationWidth,
                     stableBounds.bottom,
                 )
@@ -3596,7 +3596,7 @@ class DesktopTasksController(
             SnapPosition.RIGHT -> {
                 Rect(
                     stableBounds.right - destinationWidth,
-                    stableBounds.top,
+                    0,
                     stableBounds.right,
                     stableBounds.bottom,
                 )
@@ -6392,6 +6392,32 @@ class DesktopTasksController(
                         DragToDesktopTransitionHandler.CancelState.CANCEL_SPLIT_RIGHT
                     }
                 dragToDesktopTransitionHandler.cancelDragToDesktopTransition(cancelState)
+            } else if (
+                taskInfo.displayId == DEFAULT_DISPLAY &&
+                    isDesktopModeSettingEnabled(taskInfo.userId) &&
+                    taskInfo.isFreeform
+            ) {
+                // Inside pinned Desktop Mode, keep split screen inside the desk via half-screen
+                // tiling (toggle LEFT <-> RIGHT) instead of exiting into Android split-select.
+                val displayLayout = displayController.getDisplayLayout(taskInfo.displayId)
+                val stableBounds = Rect().also { displayLayout?.getStableBounds(it) }
+                val currentBounds = taskInfo.configuration.windowConfiguration.bounds
+                val isCurrentlyLeft =
+                    !stableBounds.isEmpty &&
+                        currentBounds.left <= stableBounds.left + 12 &&
+                        currentBounds.right <= stableBounds.centerX() + 40
+                val targetPosition = if (isCurrentlyLeft) SnapPosition.RIGHT else SnapPosition.LEFT
+                logV("Desktop inline split toggle for task=%d -> %s", taskInfo.taskId, targetPosition)
+                handleInstantSnapResizingTask(
+                    taskInfo,
+                    targetPosition,
+                    if (targetPosition == SnapPosition.LEFT) {
+                        ResizeTrigger.SNAP_LEFT_MENU
+                    } else {
+                        ResizeTrigger.SNAP_RIGHT_MENU
+                    },
+                    InputMethod.UNKNOWN_INPUT_METHOD,
+                )
             } else {
                 val deskId = repository.getDeskIdForTask(taskInfo.taskId)
                 logV("Split requested for task=%d in desk=%d", taskInfo.taskId, deskId)
@@ -6574,7 +6600,9 @@ class DesktopTasksController(
         when (indicatorType) {
             IndicatorType.TO_FULLSCREEN_INDICATOR -> {
                 val shouldMaximizeWhenDragToTopEdge =
-                    rootTaskDisplayAreaOrganizer.isDisplayDesktopFirst(motionEvent.displayId)
+                    rootTaskDisplayAreaOrganizer.isDisplayDesktopFirst(motionEvent.displayId) ||
+                        (motionEvent.displayId == DEFAULT_DISPLAY &&
+                            isDesktopModeSettingEnabled(taskInfo.userId))
                 if (shouldMaximizeWhenDragToTopEdge) {
                     dragToMaximizeDesktopTask(taskInfo, taskSurface, currentDragBounds, motionEvent)
                 } else {

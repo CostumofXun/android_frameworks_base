@@ -263,7 +263,7 @@ class DesktopTilingDecorViewModel(
                     displayContext.resources.getDimensionPixelSize(
                         R.dimen.split_divider_bar_width
                     ) / 2,
-                stableBounds.top,
+                0,
                 stableBounds.right,
                 stableBounds.bottom,
             )
@@ -281,7 +281,7 @@ class DesktopTilingDecorViewModel(
         val snapBounds =
             Rect(
                 stableBounds.left,
-                stableBounds.top,
+                0,
                 stableBounds.left + stableBounds.width() / 2 -
                     displayContext.resources.getDimensionPixelSize(
                         R.dimen.split_divider_bar_width
