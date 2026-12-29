@@ -34,7 +34,9 @@ import android.annotation.Nullable;
 import android.app.ActivityManager;
 import android.app.ActivityOptions;
 import android.app.WindowConfiguration;
+import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.graphics.Rect;
 import android.provider.Settings;
@@ -130,27 +132,27 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
                 || desktopModeForced;
         appendLog("inDesktopMode=" + inDesktopMode + " forced=" + desktopModeForced);
         final boolean isStandaloneFreeform = isStandaloneFreeformLaunch(task, activity, request);
-        final boolean hardExempt = isHardExemptFromDesktop(activity, task, userId);
+        final boolean isExemptFromDesktop = isExemptFromDesktopForPolicy(
+                activity, task, request, userId);
+        final boolean hardExempt = isHardExemptFromDesktop(activity, task, request, userId);
         if (task == null && (isRequestingFreeformWindowMode(null, options) || inDesktopMode)) {
-            if (activity != null && !isStandaloneFreeform && !desktopModeForced) {
-                if (mDesktopModeCompatPolicy.isTopActivityExemptFromDesktopWindowing(
-                        activity.mActivityComponent, activity.isNoDisplay(),
-                        !activity.occludesParent(), /* numActivities */ 1, activity.mUserId,
-                        activity.info, activity.getActivityType())) {
-                    appendLog("activity exempt from desktop, launching in fullscreen");
+            if (activity != null && !isStandaloneFreeform) {
+                if (isExemptFromDesktop) {
+                    appendLog("activity exempt from desktop (policy/overlay/assistant), fullscreen");
                     outParams.mWindowingMode = WINDOWING_MODE_FULLSCREEN;
                     return RESULT_DONE;
                 }
-                if (mDesktopModeCompatPolicy.isPackageLaunchInFullscreen(
+                if (!desktopModeForced && mDesktopModeCompatPolicy.isPackageLaunchInFullscreen(
                         activity.mActivityComponent)) {
                     appendLog("force-launch-in-fullscreen-by-allowlist");
                     outParams.mWindowingMode = WINDOWING_MODE_FULLSCREEN;
                     return RESULT_DONE;
                 }
-            } else if (activity != null && desktopModeForced && !hardExempt) {
-                outParams.mWindowingMode = WINDOWING_MODE_FREEFORM;
-                appendLog("forced-desktop-freeform");
-                return RESULT_DONE;
+                if (desktopModeForced) {
+                    outParams.mWindowingMode = WINDOWING_MODE_FREEFORM;
+                    appendLog("forced-desktop-freeform");
+                    return RESULT_DONE;
+                }
             }
             if (options != null) {
                 final int windowingMode = options.getLaunchWindowingMode();
@@ -199,12 +201,12 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
 
         boolean requestFullscreen = options != null
                 && options.getLaunchWindowingMode() == WINDOWING_MODE_FULLSCREEN;
-        if (requestFullscreen && (!desktopModeForced || hardExempt)) {
+        if (requestFullscreen && (!desktopModeForced || isExemptFromDesktop || hardExempt)) {
             appendLog("respecting fullscreen activity option");
             outParams.mWindowingMode = WINDOWING_MODE_FULLSCREEN;
             return RESULT_DONE;
         }
-        if (requestFullscreen && desktopModeForced && !hardExempt) {
+        if (requestFullscreen && desktopModeForced && !isExemptFromDesktop && !hardExempt) {
             requestFullscreen = false;
             outParams.mWindowingMode = WINDOWING_MODE_FREEFORM;
             hasLaunchWindowingMode = true;
@@ -215,22 +217,13 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
         final ActivityRecord targetActivity = activity != null ? activity
                 : task.getTopMostActivity();
 
-        if (targetActivity != null && !isStandaloneFreeform && !desktopModeForced) {
-            final boolean isActivityStackTransparent = !task.forAllActivities(r ->
-                    (r.occludesParent())) && !targetActivity.occludesParent();
-            final AtomicInteger numActivities = new AtomicInteger(1);
-            task.forAllActivities((r) -> {
-                numActivities.incrementAndGet();
-            });
-            if (mDesktopModeCompatPolicy.isTopActivityExemptFromDesktopWindowing(
-                    targetActivity.mActivityComponent, targetActivity.isNoDisplay(),
-                    isActivityStackTransparent, numActivities.get(), task.getUserId(),
-                    targetActivity.info, targetActivity.getActivityType())) {
-                appendLog("activity exempt from desktop, launching in fullscreen");
+        if (targetActivity != null && !isStandaloneFreeform) {
+            if (isExemptFromDesktopForPolicy(targetActivity, task, request, task.getUserId())) {
+                appendLog("activity exempt from desktop (policy/overlay/assistant), fullscreen");
                 outParams.mWindowingMode = WINDOWING_MODE_FULLSCREEN;
                 return RESULT_DONE;
             }
-            if (mDesktopModeCompatPolicy.isPackageLaunchInFullscreen(
+            if (!desktopModeForced && mDesktopModeCompatPolicy.isPackageLaunchInFullscreen(
                     targetActivity.mActivityComponent)) {
                 appendLog("force-launch-in-fullscreen-by-allowlist");
                 outParams.mWindowingMode = WINDOWING_MODE_FULLSCREEN;
@@ -393,7 +386,7 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
                 taskDisplayArea.mDisplayContent.getDisplayId() == Display.DEFAULT_DISPLAY
                         && isDesktopModeSettingEnabled(task.mUserId);
         if (isForced && task.isActivityTypeStandard()
-                && !isHardExemptFromDesktop(null, task, task.mUserId)) {
+                && !isExemptFromDesktopForPolicy(null, task, null, task.mUserId)) {
             return true;
         }
         final Task visibleFreeformTask = task.getDisplayContent().getTask(
@@ -406,17 +399,120 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
                 mContext.getContentResolver(), "desktop_mode_enabled", 0, userId) == 1;
     }
 
+    /**
+     * Validates whether an activity/task must stay out of freeform desktop windowing: honors
+     * AOSP's {@link DesktopModeCompatPolicy#isTopActivityExemptFromDesktopWindowing} (including
+     * privileged/platform/SYSTEM_ALERT_WINDOW transparent overlays) plus Assistant, VoiceInteraction,
+     * Circle to Search, and Gemini Floaty overlay entrypoints.
+     */
+    private boolean isExemptFromDesktopForPolicy(@Nullable ActivityRecord activity,
+            @Nullable Task task, @Nullable ActivityStarter.Request request, int userId) {
+        if (isHardExemptFromDesktop(activity, task, request, userId)) {
+            return true;
+        }
+        final ActivityRecord target = activity != null ? activity
+                : (task != null ? task.getTopMostActivity() : null);
+        if (target == null) return false;
+        final boolean isActivityStackTransparent;
+        final int numActivities;
+        if (task != null) {
+            isActivityStackTransparent = !task.forAllActivities(ActivityRecord::occludesParent)
+                    && !target.occludesParent();
+            final AtomicInteger count = new AtomicInteger(1);
+            task.forAllActivities(r -> count.incrementAndGet());
+            numActivities = count.get();
+        } else {
+            isActivityStackTransparent = !target.occludesParent();
+            numActivities = 1;
+        }
+        if (mDesktopModeCompatPolicy.isTopActivityExemptFromDesktopWindowing(
+                target.mActivityComponent, target.isNoDisplay(),
+                isActivityStackTransparent, numActivities, userId,
+                target.info, target.getActivityType())) {
+            return true;
+        }
+        if (task != null && task.realActivity != null
+                && !Objects.equals(task.realActivity, target.mActivityComponent)
+                && isAssistantOrContextualSearchComponent(
+                        task.realActivity, task.getBaseIntent(), isActivityStackTransparent,
+                        userId)) {
+            return true;
+        }
+        return false;
+    }
+
     private boolean isHardExemptFromDesktop(@Nullable ActivityRecord activity,
-            @Nullable Task task, int userId) {
+            @Nullable Task task, @Nullable ActivityStarter.Request request, int userId) {
         final ActivityRecord target = activity != null ? activity
                 : (task != null ? task.getTopMostActivity() : null);
         if (target == null) return false;
         if (target.isNoDisplay() || !target.isActivityTypeStandard()) return true;
-        final String pkg = target.mActivityComponent != null
-                ? target.mActivityComponent.getPackageName() : null;
+        final ComponentName comp = target.mActivityComponent;
+        final String pkg = comp != null ? comp.getPackageName() : null;
         if (pkg == null || "com.android.systemui".equals(pkg)) return true;
-        return mDesktopModeCompatPolicy.isPartOfDefaultHomePackageOrNoHomeAvailable(
-                pkg, userId, target.mActivityComponent.getClassName());
+        if (mDesktopModeCompatPolicy.isPartOfDefaultHomePackageOrNoHomeAvailable(
+                pkg, userId, comp.getClassName())) {
+            return true;
+        }
+        final Intent intent = (request != null && request.intent != null)
+                ? request.intent
+                : (target.intent != null ? target.intent
+                        : (task != null ? task.getBaseIntent() : null));
+        return isAssistantOrContextualSearchComponent(comp, intent, !target.occludesParent(),
+                userId);
+    }
+
+    private boolean isAssistantOrContextualSearchComponent(@Nullable ComponentName comp,
+            @Nullable Intent intent, boolean isTransparent, int userId) {
+        if (intent != null) {
+            final String action = intent.getAction();
+            if (Intent.ACTION_ASSIST.equals(action)
+                    || Intent.ACTION_VOICE_COMMAND.equals(action)
+                    || "android.app.contextualsearch.action.LAUNCH_CONTEXTUAL_SEARCH".equals(action)
+                    || "com.android.contextualsearch.LAUNCH".equals(action)
+                    || "com.android.contextualsearch.LAUNCH_EXTERNAL_APP".equals(action)
+                    || "com.google.android.googlequicksearchbox.TEXT_ASSIST".equals(action)
+                    || "com.google.android.apps.gsa.staticplugins.opa.action.START_OPA"
+                            .equals(action)) {
+                return true;
+            }
+        }
+        if (comp == null) return false;
+        final String pkg = comp.getPackageName();
+        final String cls = comp.getClassName();
+        if ("com.google.android.contextualsearch".equals(pkg)) {
+            return true;
+        }
+        if (cls != null && (cls.contains(".contextualsearch.")
+                || cls.contains(".omnient.host.")
+                || cls.contains(".voiceinteraction.")
+                || cls.endsWith(".FloatyActivity")
+                || cls.endsWith(".OpaActivity")
+                || cls.endsWith(".OmniActivity")
+                || cls.endsWith(".ContextualSearchServiceEntrypoint")
+                || cls.endsWith(".ContextualSearchEntrypoint")
+                || cls.endsWith(".ContextualSearchHelperEntrypoint")
+                || cls.endsWith(".ExternalAppEntrypoint"))) {
+            return true;
+        }
+        if (isTransparent && pkg != null) {
+            final String assistantPkg = extractPackageName(Settings.Secure.getStringForUser(
+                    mContext.getContentResolver(), Settings.Secure.ASSISTANT, userId));
+            final String voicePkg = extractPackageName(Settings.Secure.getStringForUser(
+                    mContext.getContentResolver(), Settings.Secure.VOICE_INTERACTION_SERVICE,
+                    userId));
+            if (pkg.equals(assistantPkg) || pkg.equals(voicePkg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Nullable
+    private static String extractPackageName(@Nullable String componentStr) {
+        if (componentStr == null || componentStr.isEmpty()) return null;
+        final ComponentName cn = ComponentName.unflattenFromString(componentStr);
+        return cn != null ? cn.getPackageName() : componentStr;
     }
 
     private static boolean isStandaloneFreeformLaunch(

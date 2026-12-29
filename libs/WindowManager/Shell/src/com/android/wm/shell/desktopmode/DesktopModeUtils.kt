@@ -291,10 +291,30 @@ fun isTaskMaximized(taskInfo: RunningTaskInfo, displayLayout: DisplayLayout): Bo
     displayLayout.getStableBounds(stableBounds)
     val currentTaskBounds = taskInfo.configuration.windowConfiguration.bounds
     return if (taskInfo.isResizeable) {
-        isTaskBoundsEqual(currentTaskBounds, stableBounds)
+        isTaskMaximizedBounds(currentTaskBounds, stableBounds, displayLayout)
     } else {
-        isTaskWidthOrHeightEqual(currentTaskBounds, stableBounds)
+        isTaskWidthOrHeightEqual(currentTaskBounds, stableBounds) ||
+            (currentTaskBounds.top == stableBounds.top &&
+                currentTaskBounds.bottom >= stableBounds.bottom &&
+                currentTaskBounds.bottom <= displayLayout.height())
     }
+}
+
+/**
+ * Returns true if [taskBounds] match [stableBounds], or still span full width from
+ * [stableBounds.top] into the taskbar auto-hide zone ([stableBounds.bottom]..displayHeight).
+ */
+fun isTaskMaximizedBounds(
+    taskBounds: Rect,
+    stableBounds: Rect,
+    displayLayout: DisplayLayout,
+): Boolean {
+    if (isTaskBoundsEqual(taskBounds, stableBounds)) return true
+    return taskBounds.left == stableBounds.left &&
+        taskBounds.right == stableBounds.right &&
+        taskBounds.top == stableBounds.top &&
+        taskBounds.bottom >= stableBounds.bottom &&
+        taskBounds.bottom <= displayLayout.height()
 }
 
 /** Returns true if task's width or height is maximized else returns false. */

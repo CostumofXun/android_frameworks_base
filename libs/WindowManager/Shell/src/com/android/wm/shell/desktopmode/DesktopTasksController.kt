@@ -3180,11 +3180,17 @@ class DesktopTasksController(
         val willMaximize = interaction.direction == ToggleTaskSizeInteraction.Direction.MAXIMIZE
         if (isMaximized) {
             // The desktop task is at the maximized width and/or height of the stable bounds.
-            // If the task's pre-maximize stable bounds were saved, toggle the task to those bounds.
-            // Otherwise, toggle to the default bounds.
+            // If the task's pre-maximize stable bounds were saved and aren't stuck at maximized
+            // dimensions, toggle the task to those bounds. Otherwise, use the default bounds.
+            val stableBounds = Rect()
+            displayLayout.getStableBounds(stableBounds)
             val taskBoundsBeforeMaximize =
                 repository.removeBoundsBeforeSnapOrMaximize(taskInfo.taskId)
-            if (taskBoundsBeforeMaximize != null) {
+            if (
+                taskBoundsBeforeMaximize != null &&
+                    taskBoundsBeforeMaximize != currentTaskBounds &&
+                    !isTaskMaximizedBounds(taskBoundsBeforeMaximize, stableBounds, displayLayout)
+            ) {
                 destinationBounds.set(taskBoundsBeforeMaximize)
             } else {
                 destinationBounds.set(calculateInitialBounds(displayLayout, taskInfo))
@@ -3758,6 +3764,11 @@ class DesktopTasksController(
         userId: Int,
         forceExitDesktop: Boolean,
     ): Boolean {
+        // When user explicitly pinned Desktop Mode ON, implicit exits (Recents, fullscreen toggle,
+        // client fullscreen requests, closing last task) must keep the desk/mode alive.
+        if (displayId == DEFAULT_DISPLAY && isDesktopModeSettingEnabled(userId)) {
+            return false
+        }
         if (forceExitDesktop) {
             // |forceExitDesktop| is true when the callers knows we'll exit desktop, such as when
             // explicitly going fullscreen, so there's no point in checking the desktop state.
@@ -3770,9 +3781,6 @@ class DesktopTasksController(
                 userId = userId,
             )
         if (!isLastTask) {
-            return false
-        }
-        if (displayId == DEFAULT_DISPLAY && isDesktopModeSettingEnabled(userId)) {
             return false
         }
         // Do not exit desktop on last task removal on secondary displays because it is preferable
@@ -3853,9 +3861,8 @@ class DesktopTasksController(
             exitReason,
         )
         if (!willExitDesktop) return null
-        if (displayId == DEFAULT_DISPLAY) {
-            setDesktopModeSetting(false, userId)
-        }
+        // Never clear the user's explicit Desktop Mode setting on implicit exit cleanups (Recents
+        // dismiss, last task closed, fullscreen request, PiP). Only Settings/QS toggle turns it off.
         if (
             !skipUpdatingExitDesktopListener &&
                 // Replaced by |IDesktopTaskListener#onActiveDeskChanged|.
@@ -4005,22 +4012,16 @@ class DesktopTasksController(
                 // Check if the closing task needs to be handled
                 TransitionUtil.isClosingType(request.type) ->
                     handleTaskClosing(triggerTask, transition, request.type)
-                // Check if the top task shouldn't be allowed to enter desktop mode
-                isIncompatibleTask(triggerTask) &&
-                    !(
-                        !userRepositories
-                            .getProfile(triggerTask.userId)
-                            .isAnyDeskActive(triggerTask.displayId) &&
-                            isStandaloneFreeformTask(triggerTask)
-                    ) &&
-                    !(
-                        triggerTask.displayId == DEFAULT_DISPLAY &&
-                            isDesktopModeSettingEnabled(triggerTask.userId) &&
-                            triggerTask.activityType == ACTIVITY_TYPE_STANDARD &&
-                            !triggerTask.isTopActivityNoDisplay &&
-                            !DesktopWallpaperActivity.isWallpaperTask(triggerTask) &&
-                            triggerTask.baseActivity?.packageName != "com.android.systemui"
-                    ) ->
+                // Check if the top task shouldn't be allowed to enter desktop mode (always honor
+                // DesktopModeCompatPolicy + Assistant/CTS/Gemini Floaty overlay exemptions).
+                isAssistantOrOverlayTask(triggerTask) ||
+                    (isIncompatibleTask(triggerTask) &&
+                        !(
+                            !userRepositories
+                                .getProfile(triggerTask.userId)
+                                .isAnyDeskActive(triggerTask.displayId) &&
+                                isStandaloneFreeformTask(triggerTask)
+                        )) ->
                     handleIncompatibleTaskLaunch(triggerTask, transition)
                 // Check if a desktop task was requested to enter/exit fullscreen from the client.
                 desktopFullscreenRequestHandler.shouldHandleRequest(request) ->
@@ -4146,6 +4147,47 @@ class DesktopTasksController(
 
     private fun isIncompatibleTask(task: RunningTaskInfo) =
         desktopModeCompatPolicy.isTopActivityExemptFromDesktopWindowing(task)
+
+    /**
+     * Returns true for Assistant, VoiceInteraction, Circle to Search, Gemini Floaty overlays, and
+     * any task exempt under [desktopModeCompatPolicy] so they never get forced into freeform.
+     */
+    private fun isAssistantOrOverlayTask(task: TaskInfo): Boolean {
+        if (task.activityType != ACTIVITY_TYPE_STANDARD) return true
+        if (task.isTopActivityNoDisplay || DesktopWallpaperActivity.isWallpaperTask(task)) {
+            return true
+        }
+        if (task is RunningTaskInfo && isIncompatibleTask(task)) return true
+        val action = task.baseIntent?.action
+        if (
+            action == Intent.ACTION_ASSIST ||
+                action == Intent.ACTION_VOICE_COMMAND ||
+                action == "android.app.contextualsearch.action.LAUNCH_CONTEXTUAL_SEARCH" ||
+                action == "com.android.contextualsearch.LAUNCH" ||
+                action == "com.android.contextualsearch.LAUNCH_EXTERNAL_APP" ||
+                action == "com.google.android.googlequicksearchbox.TEXT_ASSIST" ||
+                action == "com.google.android.apps.gsa.staticplugins.opa.action.START_OPA"
+        ) {
+            return true
+        }
+        val components = listOfNotNull(task.baseActivity, task.topActivity, task.realActivity)
+        return components.any { cn ->
+            val pkg = cn.packageName
+            val cls = cn.className
+            pkg == "com.android.systemui" ||
+                pkg == "com.google.android.contextualsearch" ||
+                cls.contains(".contextualsearch.") ||
+                cls.contains(".omnient.host.") ||
+                cls.contains(".voiceinteraction.") ||
+                cls.endsWith(".FloatyActivity") ||
+                cls.endsWith(".OpaActivity") ||
+                cls.endsWith(".OmniActivity") ||
+                cls.endsWith(".ContextualSearchServiceEntrypoint") ||
+                cls.endsWith(".ContextualSearchEntrypoint") ||
+                cls.endsWith(".ContextualSearchHelperEntrypoint") ||
+                cls.endsWith(".ExternalAppEntrypoint")
+        }
+    }
 
     private fun shouldHandleTaskClosing(request: TransitionRequestInfo): Boolean =
         ENABLE_DESKTOP_WINDOWING_WALLPAPER_ACTIVITY.isTrue &&
@@ -4913,6 +4955,9 @@ class DesktopTasksController(
         }
 
         // We're in touch-first mode.
+        if (isAssistantOrOverlayTask(task)) {
+            return false
+        }
         val isAnyDeskActive = isAnyDeskActive(task.displayId, task.userId)
         val forcedBySetting =
             task.displayId == DEFAULT_DISPLAY && isDesktopModeSettingEnabled(task.userId)
@@ -6187,6 +6232,27 @@ class DesktopTasksController(
         )
         val repository = userRepositories.getProfile(userId)
 
+        // When Desktop Mode is explicitly pinned ON, dismissing a desk from Recents clears its
+        // tasks without destroying the desk or exiting Desktop Mode.
+        if (displayId == DEFAULT_DISPLAY && isDesktopModeSettingEnabled(userId)) {
+            val wct = WindowContainerTransaction()
+            if (removeTasks) {
+                repository.getActiveTaskIdsInDesk(deskId).forEach { taskId ->
+                    val task = shellTaskOrganizer.getRunningTaskInfo(taskId)
+                    if (task != null) {
+                        wct.removeTask(task.token)
+                    } else {
+                        recentTasksController?.removeBackgroundTask(taskId)
+                    }
+                }
+            }
+            if (!wct.isEmpty) {
+                transitions.startTransition(TRANSIT_CLOSE, wct, /* handler= */ null)
+            }
+            updateTaskbarOverlap(displayId, userId)
+            return
+        }
+
         val wct = WindowContainerTransaction()
         val runOnTransitStart =
             if (repository.isDeskActive(deskId)) {
@@ -6938,7 +7004,7 @@ class DesktopTasksController(
         desksTransitionObserver.isDesktopModePinnedEnabled = isDesktopModeSettingEnabled(newUserId)
     }
 
-    private fun isDesktopModeSettingEnabled(
+    internal fun isDesktopModeSettingEnabled(
         userId: Int = shellController.currentUserId
     ): Boolean =
         Settings.Secure.getIntForUser(
@@ -7007,6 +7073,7 @@ class DesktopTasksController(
                                 !repository.getAllDeskIds().contains(task.taskId) &&
                                 !splitScreenController.isTaskInSplitScreen(task.taskId) &&
                                 !task.configuration.windowConfiguration.isAlwaysOnTop &&
+                                !isAssistantOrOverlayTask(task) &&
                                 task.baseActivity?.packageName != "com.android.systemui" &&
                                 (task.windowingMode == WINDOWING_MODE_FULLSCREEN ||
                                     task.windowingMode == WINDOWING_MODE_MULTI_WINDOW ||

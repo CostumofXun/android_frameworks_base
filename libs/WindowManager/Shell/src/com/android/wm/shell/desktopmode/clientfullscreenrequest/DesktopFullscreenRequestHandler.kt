@@ -21,6 +21,7 @@ import android.app.WindowConfiguration
 import android.app.WindowConfiguration.ACTIVITY_TYPE_HOME
 import android.content.Context
 import android.os.IBinder
+import android.view.Display
 import android.view.SurfaceControl
 import android.view.WindowManager.TRANSIT_CHANGE
 import android.window.DesktopExperienceFlags
@@ -135,13 +136,17 @@ open class DesktopFullscreenRequestHandler(
             logI("handleEnterFullscreen task must be in active desk but wasn't, ignoring")
             return null
         }
-        // The task requesting fullscreen is a desktop task in the active desk, accept the request.
+        // Keep the original desk alive when Desktop Mode is explicitly pinned ON so
+        // handleExitFullscreen can always restore back into it instead of failing.
+        val willExitDesktop =
+            !(task.displayId == Display.DEFAULT_DISPLAY &&
+                desktopTasksController.isDesktopModeSettingEnabled(task.userId))
         val wct = WindowContainerTransaction()
         desktopTasksController
             .addMoveToFullscreenChanges(
                 wct = wct,
                 taskInfo = task,
-                willExitDesktop = true,
+                willExitDesktop = willExitDesktop,
                 exitReason = ExitReason.CLIENT_REQUEST_ENTER_FULLSCREEN,
             )
             ?.invoke(transition)
