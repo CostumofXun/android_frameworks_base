@@ -27,6 +27,8 @@ import static com.android.systemui.util.leak.RotationUtils.ROTATION_NONE;
 import static com.android.systemui.util.leak.RotationUtils.ROTATION_SEASCAPE;
 import static com.android.systemui.util.leak.RotationUtils.ROTATION_UPSIDE_DOWN;
 
+import android.app.KeyguardManager;
+import android.app.StatusBarManager;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Insets;
@@ -537,8 +539,8 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController 
         }
         final MotionEvent me = (MotionEvent) ev;
         final float density = mContext.getResources().getDisplayMetrics().density;
-        final float edgeSlopPx = 16f * density;
-        final float triggerDyPx = 12f * density;
+        final float edgeSlopPx = Math.max(mBarHeight, 28f * density);
+        final float triggerDyPx = 18f * density;
         switch (me.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 mRevealSwipeTracking = me.getY() <= edgeSlopPx;
@@ -551,7 +553,7 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController 
                     final float dx = Math.abs(me.getX() - mRevealSwipeStartX);
                     if (dy >= triggerDyPx && dx < dy * 1.5f) {
                         mRevealSwipeTracking = false;
-                        revealStatusBarTemporarily();
+                        revealStatusBarTemporarily(/* openShadeFromX= */ mRevealSwipeStartX);
                     }
                 }
                 break;
@@ -564,11 +566,27 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController 
         }
     }
 
-    private void revealStatusBarTemporarily() {
+    private void revealStatusBarTemporarily(float openShadeFromX) {
         mDesktopTransientRevealed = true;
         mMainHandler.removeCallbacks(mRevealTimeoutRunnable);
         mMainHandler.postDelayed(mRevealTimeoutRunnable, DESKTOP_REVEAL_TIMEOUT_MS);
         updateDesktopAutoHideState();
+        // Open Shade/QS directly on the same top-edge pull so users don't hit FLAG_NOT_TOUCHABLE
+        // and need a second swipe while StatusBar is auto-hidden.
+        final KeyguardManager km = mContext.getSystemService(KeyguardManager.class);
+        if (km != null && km.isKeyguardLocked()) {
+            return;
+        }
+        final StatusBarManager sbm = mContext.getSystemService(StatusBarManager.class);
+        if (sbm == null) {
+            return;
+        }
+        final int width = mContext.getResources().getDisplayMetrics().widthPixels;
+        if (openShadeFromX >= width * 0.5f) {
+            sbm.expandSettingsPanel();
+        } else {
+            sbm.expandNotificationsPanel();
+        }
     }
 
     private static class State {

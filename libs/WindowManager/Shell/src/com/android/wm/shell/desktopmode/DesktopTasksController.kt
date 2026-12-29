@@ -1545,6 +1545,13 @@ class DesktopTasksController(
             return@runBlocking moveTaskToStandaloneFloating(task, wct)
         }
         if (
+            displayId == DEFAULT_DISPLAY &&
+                transitionSource == DesktopModeTransitionSource.OVERVIEW_TASK_MENU &&
+                !isDesktopModeSettingEnabled(userId)
+        ) {
+            setDesktopModeSetting(enabled = true, userId = userId)
+        }
+        if (
             DesktopExperienceFlags.ENABLE_PROJECTED_DISPLAY_DESKTOP_MODE.isTrue &&
                 !desktopState.isDesktopModeSupportedOnDisplay(displayId) &&
                 transitionSource != DesktopModeTransitionSource.ADB_COMMAND &&
@@ -5547,6 +5554,10 @@ class DesktopTasksController(
         val destStableBounds = Rect()
         sourceLayout.getStableBoundsForDesktopMode(sourceStableBounds)
         destLayout.getStableBoundsForDesktopMode(destStableBounds)
+        val sameDpiRotation =
+            sourceLayout.densityDpi() == destLayout.densityDpi() &&
+                !sourceStableBounds.isEmpty &&
+                !destStableBounds.isEmpty
         val boundsWithinDisplay =
             if (taskTilingState == DesktopTaskTilingState.LEFT) {
                 val dividerBounds = updatedDividerBounds ?: snapController.getDividerBounds(deskId)
@@ -5584,6 +5595,50 @@ class DesktopTasksController(
                     destStableBounds.right,
                     destStableBounds.bottom,
                 )
+            } else if (isTaskMaximized(taskInfo, sourceLayout)) {
+                calculateMaximizeBounds(destLayout, taskInfo)
+            } else if (sameDpiRotation) {
+                // Proportional resize + relative anchor position across orientation changes so
+                // windows keep both proportion and placement instead of blowing up to maximize.
+                val srcW = sourceStableBounds.width().toDouble()
+                val srcH = sourceStableBounds.height().toDouble()
+                val dstW = destStableBounds.width().toDouble()
+                val dstH = destStableBounds.height().toDouble()
+                val minW =
+                    (if (taskInfo.minWidth > 0) taskInfo.minWidth else 360)
+                        .coerceAtMost(destStableBounds.width())
+                val minH =
+                    (if (taskInfo.minHeight > 0) taskInfo.minHeight else 360)
+                        .coerceAtMost(destStableBounds.height())
+                val newW =
+                    ((bounds.width() / srcW) * dstW)
+                        .toInt()
+                        .coerceIn(minW, destStableBounds.width())
+                val newH =
+                    ((bounds.height() / srcH) * dstH)
+                        .toInt()
+                        .coerceIn(minH, destStableBounds.height())
+                val srcSlackX = (sourceStableBounds.width() - bounds.width()).coerceAtLeast(0)
+                val srcSlackY = (sourceStableBounds.height() - bounds.height()).coerceAtLeast(0)
+                val relX =
+                    if (srcSlackX > 0) {
+                        ((bounds.left - sourceStableBounds.left).toDouble() / srcSlackX)
+                            .coerceIn(0.0, 1.0)
+                    } else {
+                        0.0
+                    }
+                val relY =
+                    if (srcSlackY > 0) {
+                        ((bounds.top - sourceStableBounds.top).toDouble() / srcSlackY)
+                            .coerceIn(0.0, 1.0)
+                    } else {
+                        0.0
+                    }
+                val dstSlackX = (destStableBounds.width() - newW).coerceAtLeast(0)
+                val dstSlackY = (destStableBounds.height() - newH).coerceAtLeast(0)
+                val newLeft = destStableBounds.left + (relX * dstSlackX).toInt()
+                val newTop = destStableBounds.top + (relY * dstSlackY).toInt()
+                Rect(newLeft, newTop, newLeft + newW, newTop + newH)
             } else if (
                 destWidthMargin >= 0 &&
                     destHeightMargin >= 0 &&
@@ -7145,7 +7200,11 @@ class DesktopTasksController(
                     val repository = userRepositories.getProfile(taskInfo.userId)
                     repository.removeBoundsBeforeSnapOrMaximize(taskInfo.taskId)
                 }
-                if (!desktopState.isEligibleWindowDropTarget(motionEvent.displayId)) {
+                if (
+                    !desktopState.isEligibleWindowDropTarget(motionEvent.displayId) &&
+                        !(taskInfo.isFreeform &&
+                            desktopState.isDesktopModeSupportedOnDisplay(motionEvent.displayId))
+                ) {
                     // The task surface was moved off-screen during the drag operation.
                     // If the window is dropped on an ineligible display, this resets
                     // the surface to its original position.
