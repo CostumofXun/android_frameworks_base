@@ -1908,7 +1908,9 @@ class DesktopTasksController(
         exitSplitIfApplicable(wct, task)
         wct.setWindowingMode(task.token, WINDOWING_MODE_FREEFORM)
         wct.setBounds(task.token, floatBounds)
-        wct.setAlwaysOnTop(task.token, true)
+        if (task.configuration.windowConfiguration.isAlwaysOnTop) {
+            wct.setAlwaysOnTop(task.token, false)
+        }
         wct.reorder(task.token, /* onTop= */ true)
         transitions.startTransition(TRANSIT_CHANGE, wct, /* handler= */ null)
         updateTaskbarOverlap(
@@ -1936,7 +1938,9 @@ class DesktopTasksController(
         if (floatBounds != null) {
             wct.setBounds(taskInfo.token, floatBounds)
         }
-        wct.setAlwaysOnTop(taskInfo.token, true)
+        if (taskInfo.configuration.windowConfiguration.isAlwaysOnTop) {
+            wct.setAlwaysOnTop(taskInfo.token, false)
+        }
         wct.reorder(taskInfo.token, /* onTop= */ true)
         val transition = dragToDesktopTransitionHandler.finishDragToDesktopTransition(wct)
         if (transition == null) {
@@ -4738,10 +4742,9 @@ class DesktopTasksController(
             !userRepositories.getProfile(task.userId).isAnyDeskActive(task.displayId) &&
                 isStandaloneFreeformTask(task)
         ) {
-            logV("floating standalone freeform taskId=%d from sidebar (alwaysOnTop)", task.taskId)
+            logV("floating standalone freeform taskId=%d from sidebar (unpinned)", task.taskId)
             val wct = WindowContainerTransaction()
             wct.setWindowingMode(task.token, WINDOWING_MODE_FREEFORM)
-            wct.setAlwaysOnTop(task.token, true)
             wct.reorder(task.token, /* onTop= */ true)
             return wct
         }
