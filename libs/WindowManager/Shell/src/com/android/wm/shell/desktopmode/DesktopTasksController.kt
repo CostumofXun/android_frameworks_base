@@ -5067,8 +5067,12 @@ class DesktopTasksController(
         }
         // Both opaque and transparent incompatible tasks need to be forced to fullscreen, but
         // opaque ones force-exit the desktop while transparent ones are just shown on top of the
-        // desktop while keeping it active.
-        val willExitDesktop = inDesktop && !isTransparentTask
+        // desktop while keeping it active. When Desktop Mode is explicitly pinned ON, keep the
+        // desk intact behind Assistant/CTS/incompatible overlays.
+        val willExitDesktop =
+            inDesktop &&
+                !isTransparentTask &&
+                !(displayId == DEFAULT_DISPLAY && isDesktopModeSettingEnabled(userId))
         if (willExitDesktop) {
             logD("handleIncompatibleTaskLaunch forcing task to fullscreen and exiting desktop")
         } else {
@@ -7131,6 +7135,7 @@ class DesktopTasksController(
             if (hasPinnedToClear) {
                 transitions.startTransition(TRANSIT_TO_BACK, unpinWct, /* handler= */ null)
             }
+            updateTaskbarOverlap(DEFAULT_DISPLAY, userId, forceClear = true)
             val activeDeskId = repository.getActiveDeskId(DEFAULT_DISPLAY) ?: return
             deactivateDesk(
                 deskId = activeDeskId,
@@ -7255,17 +7260,9 @@ class DesktopTasksController(
         val repository = userRepositories.getProfile(userId)
         val activeDeskId = repository.getActiveDeskId(displayId)
         if (activeDeskId == null) {
+            // Outside Desktop Mode, leave status bar hiding/reveal to native Android DisplayPolicy.
             desktopRemoteListener.onTaskbarOverlapChanged(displayId, false)
-            val immersiveFullscreen =
-                shellTaskOrganizer.getRunningTasks(displayId).any { task ->
-                    task.taskId != excludeTaskId &&
-                        task.isVisible &&
-                        task.activityType == ACTIVITY_TYPE_STANDARD &&
-                        !DesktopWallpaperActivity.isWallpaperTask(task) &&
-                        task.windowingMode == WINDOWING_MODE_FULLSCREEN &&
-                        task.requestingImmersive
-                }
-            DesktopStatusBarVisibilityState.update(displayId, immersiveFullscreen)
+            DesktopStatusBarVisibilityState.update(displayId, false)
             return
         }
         val displayLayout = displayController.getDisplayLayout(displayId) ?: return

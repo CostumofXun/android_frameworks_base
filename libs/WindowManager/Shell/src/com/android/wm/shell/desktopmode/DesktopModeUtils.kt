@@ -187,9 +187,9 @@ fun calculateMaximizeBounds(displayLayout: DisplayLayout, taskInfo: RunningTaskI
     val stableBounds = Rect()
     displayLayout.getStableBounds(stableBounds)
     if (taskInfo.isResizeable) {
-        // Expand edge-to-edge so auto-hiding both the status bar and taskbar leaves zero blank
-        // strips and zero overlap with the compact 32dp window header.
-        return Rect(stableBounds.left, 0, stableBounds.right, displayLayout.height())
+        // Expand to top=0 (status bar auto-hides cleanly) while respecting stableBounds.bottom
+        // so Always-show taskbar is never covered and auto-hide taskbar still expands full height.
+        return Rect(stableBounds.left, 0, stableBounds.right, stableBounds.bottom)
     } else {
         // if non-resizable then calculate max bounds according to aspect ratio
         val activityAspectRatio = calculateAspectRatio(taskInfo)
