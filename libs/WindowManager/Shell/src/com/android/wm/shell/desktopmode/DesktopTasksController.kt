@@ -2414,6 +2414,36 @@ class DesktopTasksController(
                     null
                 }
         taskInfo?.let { task ->
+            val isPinnedDesktopTask =
+                task.displayId == DEFAULT_DISPLAY &&
+                    isDesktopModeSettingEnabled(task.userId) &&
+                    task is RunningTaskInfo &&
+                    task.isFreeform &&
+                    !task.configuration.windowConfiguration.isAlwaysOnTop
+            if (
+                isPinnedDesktopTask &&
+                    transitionSource == DesktopModeTransitionSource.APP_HANDLE_MENU_BUTTON
+            ) {
+                val displayLayout = displayController.getDisplayLayout(task.displayId)
+                if (displayLayout != null && isTaskMaximized(task, displayLayout)) {
+                    logV(
+                        "moveToFullscreen: taskId=%d already maximized in pinned Desktop",
+                        taskId,
+                    )
+                    return
+                }
+                snapController.removeTaskIfTiled(task.displayId, taskId)
+                toggleDesktopTaskSize(
+                    task,
+                    ToggleTaskSizeInteraction(
+                        direction = ToggleTaskSizeInteraction.Direction.MAXIMIZE,
+                        source = ToggleTaskSizeInteraction.Source.MAXIMIZE_MENU_TO_MAXIMIZE,
+                        inputMethod = InputMethod.UNKNOWN_INPUT_METHOD,
+                        animationStartBounds = task.configuration.windowConfiguration.bounds,
+                    ),
+                )
+                return
+            }
             snapController.removeTaskIfTiled(task.displayId, taskId)
             moveToFullscreenWithAnimation(
                 task,
