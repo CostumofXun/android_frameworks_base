@@ -6642,31 +6642,10 @@ class DesktopTasksController(
                     taskInfo.isFreeform &&
                     !taskInfo.configuration.windowConfiguration.isAlwaysOnTop
             ) {
-                // Inside pinned Desktop Mode, keep split screen inside the desk via half-screen
-                // tiling (toggle LEFT <-> RIGHT) instead of exiting into Android split-select.
-                val displayLayout = displayController.getDisplayLayout(taskInfo.displayId)
-                val stableBounds = Rect().also { displayLayout?.getStableBoundsForDesktopMode(it) }
-                val currentBounds = taskInfo.configuration.windowConfiguration.bounds
-                val deskId = repository.getDeskIdForTask(taskInfo.taskId)
-                val isCurrentlyLeft =
-                    (deskId != null && repository.getLeftTiledTask(deskId) == taskInfo.taskId) ||
-                        (!stableBounds.isEmpty &&
-                            currentBounds.left <= stableBounds.left + 12 &&
-                            currentBounds.right <= stableBounds.centerX() + 40 &&
-                            currentBounds.top <= stableBounds.top + 12 &&
-                            currentBounds.bottom >= stableBounds.bottom - 12)
-                val targetPosition = if (isCurrentlyLeft) SnapPosition.RIGHT else SnapPosition.LEFT
-                logV("Desktop inline split toggle for task=%d -> %s", taskInfo.taskId, targetPosition)
-                handleInstantSnapResizingTask(
-                    taskInfo,
-                    targetPosition,
-                    if (targetPosition == SnapPosition.LEFT) {
-                        ResizeTrigger.SNAP_LEFT_MENU
-                    } else {
-                        ResizeTrigger.SNAP_RIGHT_MENU
-                    },
-                    InputMethod.UNKNOWN_INPUT_METHOD,
-                )
+                // Inside pinned Desktop Mode, keep split screen inside the desk using the next
+                // free non-overlapping slot (LEFT -> RIGHT -> TR/BR -> TL/BL) instead of always
+                // placing new windows on LEFT or exiting into Android split-select.
+                handleDesktopInlineSplit(taskInfo)
             } else {
                 val deskId = repository.getDeskIdForTask(taskInfo.taskId)
                 logV("Split requested for task=%d in desk=%d", taskInfo.taskId, deskId)
@@ -6680,6 +6659,223 @@ class DesktopTasksController(
                     /* withRecentsWct = */ wct,
                 )
             }
+        }
+    }
+
+    /**
+     * Places [taskInfo] into the next unoccupied non-overlapping split slot inside the active desk:
+     * LEFT -> RIGHT; when both halves are occupied, splits the RIGHT half into TR/BR (3rd window)
+     * and then the LEFT half into TL/BL (4th window), or swaps cleanly if tapping Split on a
+     * window that already fills LEFT/RIGHT.
+     */
+    private fun handleDesktopInlineSplit(taskInfo: RunningTaskInfo) {
+        val displayId = taskInfo.displayId
+        val userId = taskInfo.userId
+        val repository = userRepositories.getProfile(userId)
+        val displayLayout = displayController.getDisplayLayout(displayId) ?: return
+        val stableBounds = Rect().also { displayLayout.getStableBoundsForDesktopMode(it) }
+        if (stableBounds.isEmpty) return
+
+        val deskId = repository.getDeskIdForTask(taskInfo.taskId)
+        val leftBounds = getSnapBounds(displayId, SnapPosition.LEFT)
+        val rightBounds = getSnapBounds(displayId, SnapPosition.RIGHT)
+        val midY = stableBounds.bottom / 2
+        val topLeftBounds = Rect(leftBounds.left, 0, leftBounds.right, midY)
+        val bottomLeftBounds = Rect(leftBounds.left, midY, leftBounds.right, stableBounds.bottom)
+        val topRightBounds = Rect(rightBounds.left, 0, rightBounds.right, midY)
+        val bottomRightBounds = Rect(rightBounds.left, midY, rightBounds.right, stableBounds.bottom)
+
+        fun boundsMatch(bounds: Rect, target: Rect): Boolean =
+            Math.abs(bounds.left - target.left) <= 24 &&
+                Math.abs(bounds.top - target.top) <= 48 &&
+                Math.abs(bounds.right - target.right) <= 24 &&
+                Math.abs(bounds.bottom - target.bottom) <= 24
+
+        val otherVisibleTasks =
+            if (deskId != null) {
+                repository
+                    .getExpandedTasksIdsInDeskOrdered(deskId)
+                    .filter { id ->
+                        id != taskInfo.taskId &&
+                            repository.isVisibleTaskInDesk(id, deskId) &&
+                            !repository.isClosingTaskInDesk(id, deskId) &&
+                            !repository.isMinimizedTaskInDesk(id, deskId)
+                    }
+                    .mapNotNull { id -> shellTaskOrganizer.getRunningTaskInfo(id) }
+                    .filter { t -> !t.configuration.windowConfiguration.isAlwaysOnTop }
+            } else {
+                emptyList()
+            }
+
+        val leftTiledId =
+            deskId?.let { id ->
+                repository.getLeftTiledTask(id)?.takeIf { tiledId ->
+                    tiledId != taskInfo.taskId &&
+                        repository.isVisibleTaskInDesk(tiledId, id) &&
+                        !repository.isClosingTaskInDesk(tiledId, id) &&
+                        !repository.isMinimizedTaskInDesk(tiledId, id)
+                }
+            }
+        val rightTiledId =
+            deskId?.let { id ->
+                repository.getRightTiledTask(id)?.takeIf { tiledId ->
+                    tiledId != taskInfo.taskId &&
+                        repository.isVisibleTaskInDesk(tiledId, id) &&
+                        !repository.isClosingTaskInDesk(tiledId, id) &&
+                        !repository.isMinimizedTaskInDesk(tiledId, id)
+                }
+            }
+
+        val leftTask =
+            leftTiledId?.let { shellTaskOrganizer.getRunningTaskInfo(it) }
+                ?: otherVisibleTasks.firstOrNull {
+                    boundsMatch(it.configuration.windowConfiguration.bounds, leftBounds)
+                }
+        val rightTask =
+            rightTiledId?.let { shellTaskOrganizer.getRunningTaskInfo(it) }
+                ?: otherVisibleTasks.firstOrNull {
+                    boundsMatch(it.configuration.windowConfiguration.bounds, rightBounds)
+                }
+        val tlTask =
+            otherVisibleTasks.firstOrNull {
+                boundsMatch(it.configuration.windowConfiguration.bounds, topLeftBounds)
+            }
+        val blTask =
+            otherVisibleTasks.firstOrNull {
+                boundsMatch(it.configuration.windowConfiguration.bounds, bottomLeftBounds)
+            }
+        val trTask =
+            otherVisibleTasks.firstOrNull {
+                boundsMatch(it.configuration.windowConfiguration.bounds, topRightBounds)
+            }
+        val brTask =
+            otherVisibleTasks.firstOrNull {
+                boundsMatch(it.configuration.windowConfiguration.bounds, bottomRightBounds)
+            }
+
+        val currentBounds = taskInfo.configuration.windowConfiguration.bounds
+        val selfIsLeft =
+            (deskId != null && repository.getLeftTiledTask(deskId) == taskInfo.taskId) ||
+                boundsMatch(currentBounds, leftBounds)
+        val selfIsRight =
+            (deskId != null && repository.getRightTiledTask(deskId) == taskInfo.taskId) ||
+                boundsMatch(currentBounds, rightBounds)
+        val leftOccupied = leftTask != null || tlTask != null || blTask != null
+        val rightOccupied = rightTask != null || trTask != null || brTask != null
+
+        fun snapViaController(position: SnapPosition) {
+            logV("Desktop inline split for task=%d -> %s", taskInfo.taskId, position)
+            handleInstantSnapResizingTask(
+                taskInfo,
+                position,
+                if (position == SnapPosition.LEFT) {
+                    ResizeTrigger.SNAP_LEFT_MENU
+                } else {
+                    ResizeTrigger.SNAP_RIGHT_MENU
+                },
+                InputMethod.UNKNOWN_INPUT_METHOD,
+            )
+        }
+
+        // Helper for atomic swap / quadrant transitions (must stay non-overlapping).
+        fun ensureResizeable(): Boolean {
+            if (!taskInfo.isResizeable) {
+                val displayContext = displayController.getDisplayContext(displayId) ?: context
+                Toast.makeText(
+                        displayContext,
+                        R.string.desktop_mode_non_resizable_snap_text,
+                        Toast.LENGTH_SHORT,
+                    )
+                    .show()
+                return false
+            }
+            return true
+        }
+
+        fun applyAtomicBounds(
+            partner: RunningTaskInfo?,
+            partnerTarget: Rect?,
+            selfTarget: Rect,
+            reason: String,
+        ) {
+            if (!ensureResizeable()) return
+            if (partner != null && !partner.isResizeable) {
+                logV("Desktop inline split (%s): partner task=%d not resizeable", reason, partner.taskId)
+                return
+            }
+            if (DesktopExperienceFlags.ENABLE_BOUNDS_RESTORING_ON_DRAG_EXIT.isTrue) {
+                repository.saveBoundsBeforeSnapOrMaximize(taskInfo.taskId, currentBounds)
+                if (partner != null && partnerTarget != null) {
+                    repository.saveBoundsBeforeSnapOrMaximize(
+                        partner.taskId,
+                        partner.configuration.windowConfiguration.bounds,
+                    )
+                }
+            }
+            snapController.removeTaskIfTiled(displayId, taskInfo.taskId)
+            val wct = WindowContainerTransaction()
+            if (partner != null && partnerTarget != null) {
+                snapController.removeTaskIfTiled(displayId, partner.taskId)
+                wct.setBounds(partner.token, partnerTarget)
+            }
+            wct.setBounds(taskInfo.token, selfTarget)
+            logV(
+                "Desktop inline split (%s): task=%d -> %s (partner=%s -> %s)",
+                reason,
+                taskInfo.taskId,
+                selfTarget,
+                partner?.taskId,
+                partnerTarget,
+            )
+            transitions.startTransition(TRANSIT_CHANGE, wct, /* handler= */ null)
+        }
+
+        // Case 0: Tapping Split on a window that is already paired L+R swaps them atomically
+        // (since self is excluded from occupied checks, Cases 2/3 would otherwise no-op).
+        if (selfIsLeft && rightTask != null && trTask == null && brTask == null) {
+            applyAtomicBounds(rightTask, leftBounds, rightBounds, "swap-L-R")
+            return
+        }
+        if (selfIsRight && leftTask != null && tlTask == null && blTask == null) {
+            applyAtomicBounds(leftTask, rightBounds, leftBounds, "swap-R-L")
+            return
+        }
+
+        // Case 1: Both halves free -> toggle LEFT <-> RIGHT for self, else LEFT.
+        if (!leftOccupied && !rightOccupied) {
+            snapViaController(if (selfIsLeft) SnapPosition.RIGHT else SnapPosition.LEFT)
+            return
+        }
+        // Case 2: Only LEFT occupied -> place on RIGHT (never overlap LEFT).
+        if (leftOccupied && !rightOccupied) {
+            snapViaController(SnapPosition.RIGHT)
+            return
+        }
+        // Case 3: Only RIGHT occupied -> place on LEFT (never overlap RIGHT).
+        if (!leftOccupied && rightOccupied) {
+            snapViaController(SnapPosition.LEFT)
+            return
+        }
+
+        // Case 4: Both halves occupied — split RIGHT into TR/BR, then LEFT into TL/BL.
+        when {
+            rightTask != null && trTask == null && brTask == null ->
+                applyAtomicBounds(rightTask, topRightBounds, bottomRightBounds, "split-R-quad")
+            trTask != null && brTask == null ->
+                applyAtomicBounds(null, null, bottomRightBounds, "fill-BR")
+            brTask != null && trTask == null ->
+                applyAtomicBounds(null, null, topRightBounds, "fill-TR")
+            leftTask != null && tlTask == null && blTask == null ->
+                applyAtomicBounds(leftTask, topLeftBounds, bottomLeftBounds, "split-L-quad")
+            tlTask != null && blTask == null ->
+                applyAtomicBounds(null, null, bottomLeftBounds, "fill-BL")
+            blTask != null && tlTask == null ->
+                applyAtomicBounds(null, null, topLeftBounds, "fill-TL")
+            else ->
+                logV(
+                    "Desktop inline split: all 4 slots occupied, keeping task=%d unchanged",
+                    taskInfo.taskId,
+                )
         }
     }
 
