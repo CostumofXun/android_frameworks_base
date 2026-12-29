@@ -1533,6 +1533,17 @@ class DesktopTasksController(
         }
         val displayId = getDisplayIdForTaskOrDefault(task)
         val userId = task.userId
+        val repository = userRepositories.getProfile(userId)
+        if (
+            !isDesktopModeSettingEnabled(userId) &&
+                !repository.isAnyDeskActive(displayId) &&
+                task is RunningTaskInfo &&
+                (transitionSource == DesktopModeTransitionSource.TASK_DRAG ||
+                    transitionSource == DesktopModeTransitionSource.APP_HANDLE_MENU_BUTTON ||
+                    transitionSource == DesktopModeTransitionSource.FULLSCREEN_HEADER)
+        ) {
+            return@runBlocking moveTaskToStandaloneFloating(task, wct)
+        }
         if (
             DesktopExperienceFlags.ENABLE_PROJECTED_DISPLAY_DESKTOP_MODE.isTrue &&
                 !desktopState.isDesktopModeSupportedOnDisplay(displayId) &&
@@ -1799,6 +1810,14 @@ class DesktopTasksController(
      * [startDragToDesktop].
      */
     private fun finalizeDragToDesktop(taskInfo: RunningTaskInfo) {
+        val repository = userRepositories.getProfile(taskInfo.userId)
+        if (
+            !isDesktopModeSettingEnabled(taskInfo.userId) &&
+                !repository.isAnyDeskActive(taskInfo.displayId)
+        ) {
+            moveTaskToStandaloneFloatingFromDrag(taskInfo)
+            return
+        }
         val deskId =
             getOrCreateDefaultDeskId(taskInfo.displayId, taskInfo.userId)
                 ?: return.also {
@@ -1816,7 +1835,6 @@ class DesktopTasksController(
             deskId,
             taskInfo.userId,
         )
-        val repository = userRepositories.getProfile(taskInfo.userId)
         val wct = WindowContainerTransaction()
         exitSplitIfApplicable(wct, taskInfo)
         val runOnTransitStart =
@@ -1845,6 +1863,91 @@ class DesktopTasksController(
             exitResult.asExit()?.runOnTransitionStart?.invoke(transition)
         } else {
             latencyTracker.onActionCancel(LatencyTracker.ACTION_DESKTOP_MODE_ENTER_APP_HANDLE_DRAG)
+        }
+    }
+
+    private fun calculateStandaloneFloatingBounds(
+        displayLayout: DisplayLayout,
+        taskInfo: TaskInfo,
+    ): Rect {
+        val stableBounds = Rect()
+        displayLayout.getStableBounds(stableBounds)
+        val desktopStableBounds = Rect()
+        displayLayout.getStableBoundsForDesktopMode(desktopStableBounds)
+        if (desktopStableBounds.bottom in (stableBounds.top + 1)..stableBounds.bottom) {
+            stableBounds.bottom = desktopStableBounds.bottom
+        }
+        val sw = stableBounds.width().coerceAtLeast(1)
+        val sh = stableBounds.height().coerceAtLeast(1)
+        val isLandscape = displayLayout.width() > displayLayout.height()
+        val targetW = ((displayLayout.width() * if (isLandscape) 0.44f else 0.72f)).toInt()
+        val targetH = ((displayLayout.height() * if (isLandscape) 0.80f else 0.56f)).toInt()
+        val winW = targetW.coerceIn(1, sw)
+        val winH = targetH.coerceIn(1, sh)
+        val left = stableBounds.left + ((sw - winW) / 2)
+        val top = stableBounds.top + ((sh - winH) / 2)
+        return Rect(left, top, left + winW, top + winH)
+    }
+
+    private fun moveTaskToStandaloneFloating(
+        task: RunningTaskInfo,
+        wct: WindowContainerTransaction,
+    ): Boolean {
+        if (lockTaskChangeListener.isTaskLocked) {
+            logV("moveTaskToStandaloneFloating device in lock task mode, not moving")
+            return false
+        }
+        val displayLayout = displayController.getDisplayLayout(task.displayId) ?: return false
+        val floatBounds = calculateStandaloneFloatingBounds(displayLayout, task)
+        logV(
+            "moveTaskToStandaloneFloating taskId=%d displayId=%d bounds=%s (Desktop Mode OFF)",
+            task.taskId,
+            task.displayId,
+            floatBounds,
+        )
+        exitSplitIfApplicable(wct, task)
+        wct.setWindowingMode(task.token, WINDOWING_MODE_FREEFORM)
+        wct.setBounds(task.token, floatBounds)
+        wct.setAlwaysOnTop(task.token, true)
+        wct.reorder(task.token, /* onTop= */ true)
+        transitions.startTransition(TRANSIT_CHANGE, wct, /* handler= */ null)
+        updateTaskbarOverlap(
+            task.displayId,
+            task.userId,
+            pendingTaskId = task.taskId,
+            pendingTaskBounds = floatBounds,
+        )
+        return true
+    }
+
+    private fun moveTaskToStandaloneFloatingFromDrag(taskInfo: RunningTaskInfo) {
+        val wct = WindowContainerTransaction()
+        exitSplitIfApplicable(wct, taskInfo)
+        val displayLayout = displayController.getDisplayLayout(taskInfo.displayId)
+        val floatBounds = displayLayout?.let { calculateStandaloneFloatingBounds(it, taskInfo) }
+        logV(
+            "moveTaskToStandaloneFloatingFromDrag taskId=%d displayId=%d bounds=%s " +
+                "(Desktop Mode OFF)",
+            taskInfo.taskId,
+            taskInfo.displayId,
+            floatBounds,
+        )
+        wct.setWindowingMode(taskInfo.token, WINDOWING_MODE_FREEFORM)
+        if (floatBounds != null) {
+            wct.setBounds(taskInfo.token, floatBounds)
+        }
+        wct.setAlwaysOnTop(taskInfo.token, true)
+        wct.reorder(taskInfo.token, /* onTop= */ true)
+        val transition = dragToDesktopTransitionHandler.finishDragToDesktopTransition(wct)
+        if (transition == null) {
+            latencyTracker.onActionCancel(LatencyTracker.ACTION_DESKTOP_MODE_ENTER_APP_HANDLE_DRAG)
+        } else {
+            updateTaskbarOverlap(
+                taskInfo.displayId,
+                taskInfo.userId,
+                pendingTaskId = taskInfo.taskId,
+                pendingTaskBounds = floatBounds,
+            )
         }
     }
 
@@ -3239,12 +3342,20 @@ class DesktopTasksController(
         // If the task is currently maximized, we will toggle it not to be and vice versa. This is
         // helpful to eliminate the current task from logic to calculate taskbar corner rounding.
         val willMaximize = interaction.direction == ToggleTaskSizeInteraction.Direction.MAXIMIZE
+        val isStandaloneMode =
+            deskId == null &&
+                !isDesktopModeSettingEnabled(taskInfo.userId) &&
+                !repository.isAnyDeskActive(taskInfo.displayId)
         if (isMaximized) {
             // The desktop task is at the maximized width and/or height of the stable bounds.
             // If the task's pre-maximize stable bounds were saved and aren't stuck at maximized
             // dimensions, toggle the task to those bounds. Otherwise, use the default bounds.
             val stableBounds = Rect()
-            displayLayout.getStableBoundsForDesktopMode(stableBounds)
+            if (isStandaloneMode) {
+                displayLayout.getStableBounds(stableBounds)
+            } else {
+                displayLayout.getStableBoundsForDesktopMode(stableBounds)
+            }
             val taskBoundsBeforeMaximize =
                 repository.removeBoundsBeforeSnapOrMaximize(taskInfo.taskId)
             if (
@@ -3253,6 +3364,8 @@ class DesktopTasksController(
                     !isTaskMaximizedBounds(taskBoundsBeforeMaximize, stableBounds, displayLayout)
             ) {
                 destinationBounds.set(taskBoundsBeforeMaximize)
+            } else if (isStandaloneMode) {
+                destinationBounds.set(calculateStandaloneFloatingBounds(displayLayout, taskInfo))
             } else {
                 destinationBounds.set(calculateInitialBounds(displayLayout, taskInfo))
             }
@@ -3261,7 +3374,13 @@ class DesktopTasksController(
             // and toggle to the stable bounds.
             snapController.removeTaskIfTiled(taskInfo.displayId, taskInfo.taskId)
             repository.saveBoundsBeforeSnapOrMaximize(taskInfo.taskId, currentTaskBounds)
-            destinationBounds.set(calculateMaximizeBounds(displayLayout, taskInfo))
+            if (isStandaloneMode) {
+                // In regular Android mode the status bar does not auto-hide, so keep maximized
+                // standalone floating windows flush under stableBounds.top (avoid +42px shift).
+                displayLayout.getStableBounds(destinationBounds)
+            } else {
+                destinationBounds.set(calculateMaximizeBounds(displayLayout, taskInfo))
+            }
         }
 
         val shouldRestoreToSnap =
