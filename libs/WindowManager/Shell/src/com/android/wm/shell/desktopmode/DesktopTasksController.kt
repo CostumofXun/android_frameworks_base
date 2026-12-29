@@ -85,6 +85,7 @@ import android.window.TaskSnapshotManager
 import android.window.TransitionInfo
 import android.window.TransitionInfo.Change
 import android.window.TransitionRequestInfo
+import android.window.WindowContainerToken
 import android.window.WindowContainerTransaction
 import android.window.WindowContainerTransaction.HierarchyOp.HIERARCHY_OP_TYPE_PENDING_INTENT
 import androidx.annotation.BinderThread
@@ -753,6 +754,22 @@ class DesktopTasksController(
                 activeDeskIdOnRecentsStart,
             )
             snapController.onRecentsAnimationEndedToSameDesk()
+            if (!shellController.isOverviewVisible(displayId)) {
+                val visibleHome =
+                    shellTaskOrganizer.getRunningTasks(displayId).firstOrNull {
+                        it.activityType == ACTIVITY_TYPE_HOME && it.isVisibleRequested
+                    }
+                if (visibleHome != null) {
+                    applyMinimizeDeskToDesktopHome(
+                        wct = finishWct,
+                        transition = transition,
+                        displayId = displayId,
+                        userId = userId,
+                        activeDeskId = activeDeskIdOnRecentsStart,
+                        androidHomeToken = visibleHome.token,
+                    )
+                }
+            }
             return
         }
         // At this point the recents transition is either finishing to home, to another non-desktop
@@ -4384,32 +4401,28 @@ class DesktopTasksController(
         // On user-switches, the home task is launched and the request is dispatched before the
         // user-switch is known by SysUI/Shell, so don't use the "current" repository.
         val repository = userRepositories.getProfile(task.userId)
-        val activeDeskId = repository.getActiveDeskId(task.displayId) ?: return null
-        // DeX/Linux-style Home: while Desktop Mode is explicitly enabled, minimize expanded desk
-        // windows into the dock instead of exiting Desktop Mode.
-        if (task.displayId == DEFAULT_DISPLAY && isDesktopModeSettingEnabled(task.userId)) {
-            val wct = WindowContainerTransaction()
-            val minimizedIds = mutableListOf<Int>()
-            repository.getExpandedTasksIdsInDeskOrdered(activeDeskId).forEach { expandedId ->
-                if (repository.isClosingTask(expandedId)) return@forEach
-                val expandedInfo = shellTaskOrganizer.getRunningTaskInfo(expandedId) ?: return@forEach
-                snapController.removeTaskIfTiled(task.displayId, expandedId)
-                desksOrganizer.minimizeTask(wct, activeDeskId, expandedInfo)
-                minimizedIds.add(expandedId)
-            }
-            if (minimizedIds.isNotEmpty()) {
-                val minimizeTransition =
-                    transitions.startTransition(TRANSIT_TO_BACK, wct, /* handler= */ null)
-                minimizedIds.forEach { id ->
-                    addPendingMinimizeTransition(
-                        minimizeTransition,
-                        id,
-                        MinimizeReason.KEY_GESTURE,
-                    )
+        val pinnedOn = task.displayId == DEFAULT_DISPLAY && isDesktopModeSettingEnabled(task.userId)
+        val activeDeskId =
+            repository.getActiveDeskId(task.displayId)
+                ?: if (pinnedOn) {
+                    getOrCreateDefaultDeskId(task.displayId, task.userId) ?: return null
+                } else {
+                    return null
                 }
-                updateTaskbarOverlap(task.displayId, task.userId)
-            }
-            return null
+        // DeX/Linux-style Home: while Desktop Mode is explicitly enabled, return a WCT that
+        // minimizes expanded desk windows into the dock and keeps DesktopWallpaperActivity + the
+        // active Desk on top of Android Home (never returning null to let QuickstepLauncher win).
+        if (pinnedOn) {
+            val wct = WindowContainerTransaction()
+            applyMinimizeDeskToDesktopHome(
+                wct = wct,
+                transition = transition,
+                displayId = task.displayId,
+                userId = task.userId,
+                activeDeskId = activeDeskId,
+                androidHomeToken = task.token,
+            )
+            return wct
         }
         val wct = WindowContainerTransaction()
         // TODO: b/393978539 - desktop-first displays may need to keep the desk active.
@@ -4430,6 +4443,55 @@ class DesktopTasksController(
             )
         runOnTransitStart?.invoke(transition)
         return wct
+    }
+
+    /**
+     * Redirects Home presses/gestures inside pinned Desktop Mode to Freeform Desktop Home:
+     * minimizes expanded desk windows into the dock, sends Android Home behind, and keeps
+     * [DesktopWallpaperActivity] + the active Desk on top.
+     */
+    private fun applyMinimizeDeskToDesktopHome(
+        wct: WindowContainerTransaction,
+        transition: IBinder,
+        displayId: Int,
+        userId: Int,
+        activeDeskId: Int,
+        androidHomeToken: WindowContainerToken?,
+    ) {
+        val repository = userRepositories.getProfile(userId)
+        val minimizedIds = mutableListOf<Int>()
+        repository.getExpandedTasksIdsInDeskOrdered(activeDeskId).forEach { expandedId ->
+            if (repository.isClosingTask(expandedId)) return@forEach
+            val expandedInfo = shellTaskOrganizer.getRunningTaskInfo(expandedId) ?: return@forEach
+            snapController.removeTaskIfTiled(displayId, expandedId)
+            desksOrganizer.minimizeTask(wct, activeDeskId, expandedInfo)
+            minimizedIds.add(expandedId)
+        }
+        if (androidHomeToken != null) {
+            wct.reorder(androidHomeToken, /* onTop= */ false)
+        }
+        if (
+            desktopWallpaperActivityTokenProvider.getToken(displayId) != null ||
+                desktopWallpaperActivityUtils.hasDesktopWallpaperActivityEnabled(displayId)
+        ) {
+            addWallpaperActivity(displayId, wct)
+        }
+        desksOrganizer.activateDesk(wct, activeDeskId, skipReorder = false)
+        minimizedIds.forEach { id ->
+            addPendingMinimizeTransition(transition, id, MinimizeReason.KEY_GESTURE)
+        }
+        val hasVisiblePinned =
+            shellTaskOrganizer.getRunningTasks(displayId).any {
+                it.userId == userId &&
+                    it.isVisible &&
+                    it.windowingMode == WINDOWING_MODE_FREEFORM &&
+                    it.configuration.windowConfiguration.isAlwaysOnTop
+            }
+        if (!hasVisiblePinned) {
+            updateTaskbarOverlap(displayId, userId, forceClear = true)
+        } else {
+            updateTaskbarOverlap(displayId, userId)
+        }
     }
 
     private fun handleTaskLocationRequest(
