@@ -7516,7 +7516,14 @@ class DesktopTasksController(
             val focusedTaskId = focusTransitionObserver.getFocusedTaskIdOnDisplay(displayId)
             if (focusedTaskId != INVALID_TASK_ID) {
                 val taskInfo = shellTaskOrganizer.getRunningTaskInfo(focusedTaskId)
-                if (taskInfo != null) {
+                val shouldSkipReorder =
+                    taskInfo == null ||
+                        taskInfo.activityType == ACTIVITY_TYPE_HOME ||
+                        (displayId == DEFAULT_DISPLAY &&
+                            (DesktopWallpaperActivity.isWallpaperTask(taskInfo) ||
+                                (isDesktopModeSettingEnabled(taskInfo.userId) &&
+                                    taskInfo.activityType != ACTIVITY_TYPE_STANDARD)))
+                if (!shouldSkipReorder) {
                     logV(
                         "onWallpaperTouch: reordering focused task to front, displayId=%d",
                         displayId,
@@ -7806,9 +7813,11 @@ class DesktopTasksController(
         val displayHeight = displayLayout.height()
         val desktopStableBounds = Rect().also { displayLayout.getStableBoundsForDesktopMode(it) }
         val taskbarHeightPx = Math.round(56f * density)
+        // Floor against DisplayHeight - 56dp so stashing the taskbar (navigationBars inset -> 0)
+        // cannot move taskbarTop to displayHeight and oscillate overlap back to false.
         val taskbarTop =
             if (desktopStableBounds.bottom < displayHeight) {
-                desktopStableBounds.bottom
+                minOf(desktopStableBounds.bottom, displayHeight - taskbarHeightPx)
             } else {
                 displayHeight - taskbarHeightPx
             }
@@ -7828,13 +7837,19 @@ class DesktopTasksController(
                     }
                     info.configuration.windowConfiguration.bounds
                 }
-            if (bounds.bottom > taskbarTop && bounds.top < displayHeight) {
+            val isDeskTaskMaximized = info != null && isTaskMaximized(info, displayLayout)
+            val isDeskTaskImmersive = repository.isTaskInFullImmersiveState(taskId)
+            if (
+                (bounds.bottom >= taskbarTop && bounds.top < displayHeight) ||
+                    isDeskTaskMaximized ||
+                    isDeskTaskImmersive
+            ) {
                 overlapped = true
             }
             if (
-                repository.isTaskInFullImmersiveState(taskId) ||
+                isDeskTaskImmersive ||
                     (info != null && info.requestingImmersive && info.windowingMode == WINDOWING_MODE_FULLSCREEN) ||
-                    (info != null && isTaskMaximized(info, displayLayout)) ||
+                    isDeskTaskMaximized ||
                     bounds.top <= statusBarTopThresholdPx
             ) {
                 statusBarHidden = true
@@ -7853,11 +7868,12 @@ class DesktopTasksController(
                     task.windowingMode == WINDOWING_MODE_FREEFORM &&
                         (task.configuration.windowConfiguration.isAlwaysOnTop ||
                             isStandaloneFreeformTask(task))
-                val isImmersiveFs =
+                val isStandardFullscreen =
                     task.activityType == ACTIVITY_TYPE_STANDARD &&
                         task.windowingMode == WINDOWING_MODE_FULLSCREEN &&
-                        task.requestingImmersive
-                if (!isGeminiFloaty && !isStandaloneFloating && !isImmersiveFs) continue
+                        task.taskId != activeDeskId
+                val isImmersiveFs = isStandardFullscreen && task.requestingImmersive
+                if (!isGeminiFloaty && !isStandaloneFloating && !isStandardFullscreen) continue
                 val bounds =
                     if (task.taskId == pendingTaskId && pendingTaskBounds != null) {
                         pendingTaskBounds
@@ -7866,8 +7882,9 @@ class DesktopTasksController(
                     }
                 if (
                     !overlapped &&
-                        !isImmersiveFs &&
-                        (isGeminiFloaty || (bounds.bottom > taskbarTop && bounds.top < displayHeight))
+                        (isGeminiFloaty ||
+                            isStandardFullscreen ||
+                            (bounds.bottom >= taskbarTop && bounds.top < displayHeight))
                 ) {
                     overlapped = true
                 }
@@ -7888,6 +7905,53 @@ class DesktopTasksController(
     /** Called when a task's info changes. */
     fun onTaskInfoChanged(taskInfo: RunningTaskInfo) {
         val repository = userRepositories.getProfile(taskInfo.userId)
+        val activeDeskId = repository.getActiveDeskId(taskInfo.displayId)
+        // Promote transparent-trampoline tasks (e.g. apps with SYSTEM_ALERT_WINDOW whose launcher
+        // trampoline exits into an opaque Activity) back into the active desk once opaque.
+        if (
+            activeDeskId != null &&
+                taskInfo.taskId == repository.getTopTransparentFullscreenTaskData(activeDeskId)?.taskId &&
+                taskInfo.isFullscreen &&
+                taskInfo.isVisible &&
+                taskInfo.numActivities > 0 &&
+                !taskInfo.isActivityStackTransparent &&
+                !taskInfo.isTopActivityNoDisplay &&
+                !repository.isClosingTask(taskInfo.taskId) &&
+                !repository.isActiveTask(taskInfo.taskId) &&
+                desksOrganizer.getDeskIdFromTaskInfo(taskInfo) == null &&
+                !RecentsTransitionStateListener.isRunning(recentsTransitionState) &&
+                !isAssistantOrOverlayTask(taskInfo) &&
+                !desktopModeCompatPolicy.isPackageLaunchInFullscreen(taskInfo.baseActivity)
+        ) {
+            logV(
+                "onTaskInfoChanged taskId=%d exited transparent trampoline, moving into deskId=%d",
+                taskInfo.taskId,
+                activeDeskId,
+            )
+            repository.clearTopTransparentFullscreenTaskData(activeDeskId)
+            val wct = WindowContainerTransaction()
+            val taskBounds = addMoveToDeskTaskChanges(wct, taskInfo, activeDeskId)
+            wct.reorder(taskInfo.token, /* onTop= */ true)
+            val transition = transitions.startTransition(TRANSIT_CHANGE, wct, /* handler= */ null)
+            desksTransitionObserver.addPendingTransition(
+                DeskTransition.AddTaskToDesk(
+                    token = transition,
+                    userId = taskInfo.userId,
+                    displayId = taskInfo.displayId,
+                    deskId = activeDeskId,
+                    taskId = taskInfo.taskId,
+                    taskBounds = taskBounds,
+                    minimized = false,
+                )
+            )
+            updateTaskbarOverlap(
+                taskInfo.displayId,
+                taskInfo.userId,
+                pendingTaskId = taskInfo.taskId,
+                pendingTaskBounds = taskBounds,
+            )
+            return
+        }
         val inImmersive = repository.isTaskInFullImmersiveState(taskInfo.taskId)
         val requestingImmersive = taskInfo.requestingImmersive
         if (

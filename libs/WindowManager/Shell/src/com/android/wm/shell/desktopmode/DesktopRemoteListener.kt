@@ -176,6 +176,7 @@ constructor(
                 newActiveDeskId: Int,
                 oldActiveDeskId: Int,
             ) {
+                lastTaskbarOverlapByDisplay.remove(displayId)
                 ProtoLog.v(
                     WM_SHELL_DESKTOP_MODE,
                     "$TAG: onActiveDeskChanged display=%d new=%d old=%d",
