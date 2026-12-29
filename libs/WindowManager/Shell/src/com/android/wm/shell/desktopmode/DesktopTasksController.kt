@@ -2022,6 +2022,17 @@ class DesktopTasksController(
                     shouldEndUpAtHome = true,
                     exitReason = ExitReason.TASK_FINISHED,
                 )
+            } else if (
+                displayId == DEFAULT_DISPLAY &&
+                    isDesktopModeSettingEnabled(userId) &&
+                    repository.isOnlyVisibleNonClosingTaskInDesk(
+                        taskId = taskId,
+                        deskId = deskId,
+                        displayId = displayId,
+                    )
+            ) {
+                ensureDesktopWallpaperBehindDesk(displayId, userId, deskId, wct)
+                null
             } else {
                 null
             }
@@ -2187,6 +2198,13 @@ class DesktopTasksController(
                     taskInfo = taskInfo,
                     reason = DesktopImmersiveController.ExitReason.MINIMIZED,
                 )
+            if (
+                isLastTask &&
+                    displayId == DEFAULT_DISPLAY &&
+                    isDesktopModeSettingEnabled(userId)
+            ) {
+                ensureDesktopWallpaperBehindDesk(displayId, userId, deskId, wct)
+            }
             desksOrganizer.minimizeTask(
                 wct = wct,
                 deskId = checkNotNull(deskId) { "Expected non-null deskId" },
@@ -3888,6 +3906,26 @@ class DesktopTasksController(
         homeIntentProvider.addLaunchHomePendingIntent(wct, displayId, userId)
     }
 
+    /**
+     * Ensures [DesktopWallpaperActivity] sits directly beneath [deskId] (above Android Home) when
+     * pinned Desktop Mode is active on [DEFAULT_DISPLAY], so closing/minimizing the last window or
+     * launching from Launcher never leaves QuickstepLauncher exposed over Freeform Desktop Home.
+     */
+    private fun ensureDesktopWallpaperBehindDesk(
+        displayId: Int,
+        userId: Int,
+        deskId: Int,
+        wct: WindowContainerTransaction,
+    ) {
+        if (displayId != DEFAULT_DISPLAY || !isDesktopModeSettingEnabled(userId)) return
+        if (!desktopWallpaperActivityUtils.hasDesktopWallpaperActivityEnabled(displayId)) return
+        getHomeTask(displayId)?.let { homeTask ->
+            wct.reorder(homeTask.token, /* onTop= */ false)
+        }
+        addWallpaperActivity(displayId, wct)
+        desksOrganizer.activateDesk(wct, deskId, skipReorder = false)
+    }
+
     private fun addWallpaperActivity(displayId: Int, wct: WindowContainerTransaction) {
         logV("addWallpaperActivity")
         if (ENABLE_DESKTOP_WALLPAPER_ACTIVITY_FOR_SYSTEM_USER.isTrue) {
@@ -5141,6 +5179,14 @@ class DesktopTasksController(
                         wct.reorder(task.token, true)
                         activationRunnable
                     } else {
+                        if (
+                            task.displayId == DEFAULT_DISPLAY &&
+                                isDesktopModeSettingEnabled(userId) &&
+                                getHomeTask(task.displayId)?.isVisible == true
+                        ) {
+                            ensureDesktopWallpaperBehindDesk(task.displayId, userId, deskId, wct)
+                            wct.reorder(task.token, /* onTop= */ true)
+                        }
                         RunOnTransitStart { transition: IBinder ->
                             // The desk was already showing and we're launching a new Task - we
                             // might need to minimize another Task.
