@@ -126,23 +126,7 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController 
         mDesktopTransientRevealed = false;
         updateDesktopAutoHideState();
     };
-    private final DesktopStatusBarVisibilityState.Listener mDesktopStatusBarListener =
-            (displayId, shouldHide) -> {
-                if (displayId != mDisplayId) {
-                    return;
-                }
-                mMainHandler.post(() -> {
-                    if (mDesktopAutoHidden == shouldHide) {
-                        return;
-                    }
-                    mDesktopAutoHidden = shouldHide;
-                    if (!shouldHide) {
-                        mDesktopTransientRevealed = false;
-                        mMainHandler.removeCallbacks(mRevealTimeoutRunnable);
-                    }
-                    updateDesktopAutoHideState();
-                });
-            };
+    private final DesktopStatusBarVisibilityState.Listener mDesktopStatusBarListener;
 
     private final ConfigurationController.ConfigurationListener mConfigurationListener =
             new ConfigurationController.ConfigurationListener() {
@@ -166,6 +150,22 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController 
             MultiDisplayStatusBarLogger multiDisplayLogger) {
         mContext = context;
         mDisplayId = displayId;
+        mDesktopStatusBarListener = (listenerDisplayId, shouldHide) -> {
+            if (listenerDisplayId != mDisplayId) {
+                return;
+            }
+            mMainHandler.post(() -> {
+                if (mDesktopAutoHidden == shouldHide) {
+                    return;
+                }
+                mDesktopAutoHidden = shouldHide;
+                if (!shouldHide) {
+                    mDesktopTransientRevealed = false;
+                    mMainHandler.removeCallbacks(mRevealTimeoutRunnable);
+                }
+                updateDesktopAutoHideState();
+            });
+        };
         mWindowManager = windowManager;
         mStatusBarConfigurationController = statusBarConfigurationController;
         mIWindowManager = iWindowManager;
