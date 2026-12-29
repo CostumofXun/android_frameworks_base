@@ -19,6 +19,7 @@ import android.app.ActivityTaskManager.INVALID_TASK_ID
 import android.graphics.Rect
 import android.os.IBinder
 import android.os.Trace
+import android.view.Display.DEFAULT_DISPLAY
 import android.view.Display.INVALID_DISPLAY
 import android.view.WindowManager.TRANSIT_CHANGE
 import android.view.WindowManager.TRANSIT_TO_BACK
@@ -526,6 +527,13 @@ class DesksTransitionObserver(
                     )
                     // Always let the organizer deactivate to clear the launch root.
                     desksOrganizer.deactivateDesk(wct, deskId, skipReorder = true)
+                    if (isDesktopModePinnedEnabled && displayId == DEFAULT_DISPLAY) {
+                        logD(
+                            "desk=%d moved to back while Desktop Mode is pinned; keeping active",
+                            deskId,
+                        )
+                        continue
+                    }
                     desktopModeEventLogger.logPendingSessionExit(deskId, ExitReason.UNKNOWN_EXIT)
                     // The desk was independently deactivated (such as when Home is brought
                     // to front during CTS), make sure the repository state reflects that too.

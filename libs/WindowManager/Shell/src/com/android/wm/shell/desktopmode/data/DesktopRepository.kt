@@ -425,6 +425,10 @@ class DesktopRepository(
 
     /** Sets the given desk as inactive if it was active. */
     fun setDeskInactive(deskId: Int) {
+        if (desktopData.getDesk(deskId) == null) {
+            logW("setDeskInactive: desk=%d not found, skipping", deskId)
+            return
+        }
         val displayId = desktopData.getDisplayForDesk(deskId)
         val activeDeskId = desktopData.getActiveDesk(displayId)?.deskId ?: INVALID_DESK_ID
         if (activeDeskId == INVALID_DESK_ID || activeDeskId != deskId) {

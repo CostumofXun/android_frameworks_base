@@ -2113,11 +2113,26 @@ class DesktopTasksController(
             val wct = WindowContainerTransaction()
             val runOnTransitionStart =
                 onDesktopWindowClose(wct, task.displayId, task, forceKeepDesktop)
+            if (task.configuration.windowConfiguration.isAlwaysOnTop) {
+                wct.setAlwaysOnTop(task.token, false)
+            }
             wct.removeTask(task.token)
             val transition = freeformTaskTransitionStarter.startRemoveTransition(wct)
             if (transition != null && runOnTransitionStart != null) {
                 runOnTransitionStart.invoke(transition)
             }
+            logI("closeTask(taskId=%d): %s", taskId, CloseTaskResult.CLOSED_DESKTOP)
+            return CloseTaskResult.CLOSED_DESKTOP
+        }
+        if (
+            task.windowingMode == WINDOWING_MODE_FREEFORM &&
+                task.configuration.windowConfiguration.isAlwaysOnTop
+        ) {
+            val wct = WindowContainerTransaction()
+            wct.setAlwaysOnTop(task.token, false)
+            wct.removeTask(task.token)
+            transitions.startTransition(TRANSIT_CLOSE, wct, null)
+            updateTaskbarOverlap(task.displayId, task.userId, excludeTaskId = taskId)
             logI("closeTask(taskId=%d): %s", taskId, CloseTaskResult.CLOSED_DESKTOP)
             return CloseTaskResult.CLOSED_DESKTOP
         }
@@ -6863,11 +6878,58 @@ class DesktopTasksController(
         if (enabled) {
             if (!repository.isAnyDeskActive(DEFAULT_DISPLAY)) {
                 val deskId = getOrCreateDefaultDeskId(DEFAULT_DISPLAY, userId) ?: return
-                activateDesk(
-                    deskId = deskId,
-                    userId = userId,
-                    enterReason = EnterReason.UNKNOWN_ENTER,
-                )
+                val wct = WindowContainerTransaction()
+                val runOnTransitStart =
+                    addDeskActivationChanges(
+                        deskId = deskId,
+                        wct = wct,
+                        userId = userId,
+                        enterReason = EnterReason.UNKNOWN_ENTER,
+                    )
+                // DeX-style entry: minimize running standard apps into the desk dock directly
+                // instead of opening Recents or leaving fullscreen apps covering the desk.
+                val runningToMinimize =
+                    shellTaskOrganizer
+                        .getRunningTasks(DEFAULT_DISPLAY)
+                        .filter { task ->
+                            task.userId == userId &&
+                                task.activityType == ACTIVITY_TYPE_STANDARD &&
+                                !DesktopWallpaperActivity.isWallpaperTask(task) &&
+                                task.taskId != deskId &&
+                                task.parentTaskId == INVALID_TASK_ID &&
+                                desksOrganizer.getDeskIdFromTaskInfo(task) == null &&
+                                !repository.getAllDeskIds().contains(task.taskId) &&
+                                !splitScreenController.isTaskInSplitScreen(task.taskId) &&
+                                !task.configuration.windowConfiguration.isAlwaysOnTop &&
+                                task.baseActivity?.packageName != "com.android.systemui" &&
+                                (task.windowingMode == WINDOWING_MODE_FULLSCREEN ||
+                                    task.windowingMode == WINDOWING_MODE_MULTI_WINDOW ||
+                                    task.windowingMode == WINDOWING_MODE_FREEFORM)
+                        }
+                        .reversed()
+                runningToMinimize.forEach { task ->
+                    desksOrganizer.moveTaskToDesk(wct, deskId, task, minimized = true)
+                }
+                val transition =
+                    transitions.startTransition(
+                        getToFrontTransitionTypeOrNone(/* remoteTransition= */ null),
+                        wct,
+                        /* handler= */ null,
+                    )
+                runOnTransitStart.invoke(transition)
+                runningToMinimize.forEach { task ->
+                    desksTransitionObserver.addPendingTransition(
+                        DeskTransition.AddTaskToDesk(
+                            token = transition,
+                            userId = userId,
+                            displayId = DEFAULT_DISPLAY,
+                            deskId = deskId,
+                            taskId = task.taskId,
+                            taskBounds = null,
+                            minimized = true,
+                        )
+                    )
+                }
             }
         } else {
             val activeDeskId = repository.getActiveDeskId(DEFAULT_DISPLAY) ?: return
@@ -6919,12 +6981,36 @@ class DesktopTasksController(
         val wct = WindowContainerTransaction()
         wct.setAlwaysOnTop(taskInfo.token, false)
         val activeDeskId = repository.getActiveDeskId(displayId)
-        if (activeDeskId != null && desksOrganizer.getDeskIdFromTaskInfo(taskInfo) == null) {
-            desksOrganizer.moveTaskToDesk(wct, activeDeskId, taskInfo)
-            wct.setBounds(taskInfo.token, Rect(taskInfo.configuration.windowConfiguration.bounds))
-            wct.reorder(taskInfo.token, /* onTop= */ true)
+        val taskBounds = Rect(taskInfo.configuration.windowConfiguration.bounds)
+        val movedToDeskId =
+            if (activeDeskId != null && desksOrganizer.getDeskIdFromTaskInfo(taskInfo) == null) {
+                desksOrganizer.moveTaskToDesk(wct, activeDeskId, taskInfo)
+                wct.setBounds(taskInfo.token, taskBounds)
+                wct.reorder(taskInfo.token, /* onTop= */ true)
+                activeDeskId
+            } else {
+                null
+            }
+        val transition = transitions.startTransition(TRANSIT_CHANGE, wct, /* handler= */ null)
+        if (movedToDeskId != null) {
+            desksTransitionObserver.addPendingTransition(
+                DeskTransition.AddTaskToDesk(
+                    token = transition,
+                    userId = userId,
+                    displayId = displayId,
+                    deskId = movedToDeskId,
+                    taskId = taskInfo.taskId,
+                    taskBounds = taskBounds,
+                    minimized = false,
+                )
+            )
+            updateTaskbarOverlap(
+                displayId,
+                userId,
+                pendingTaskId = taskInfo.taskId,
+                pendingTaskBounds = taskBounds,
+            )
         }
-        transitions.startTransition(TRANSIT_CHANGE, wct, /* handler= */ null)
     }
 
     /**
@@ -6982,7 +7068,7 @@ class DesktopTasksController(
         val taskbarTop = displayHeight - stripHeightPx
         var overlapped = false
         for (taskId in repository.getExpandedTasksIdsInDeskOrdered(activeDeskId)) {
-            if (taskId == excludeTaskId) continue
+            if (taskId == excludeTaskId || repository.isClosingTask(taskId)) continue
             val bounds =
                 if (taskId == pendingTaskId && pendingTaskBounds != null) {
                     pendingTaskBounds

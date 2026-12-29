@@ -25,7 +25,10 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.Bundle
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
+import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.window.DesktopExperienceFlags
@@ -51,6 +54,21 @@ class DesktopWallpaperActivity : FragmentActivity() {
     // TODO(b/432710419): Refresh current user on user change if needed
     private var currentUser: Int = getCurrentUser()
     private var initialDisplayId: Int? = null
+    private val gestureDetector by lazy {
+        GestureDetector(
+            this,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean = true
+
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    Log.d(TAG, "onDoubleTap: going to sleep")
+                    getSystemService(PowerManager::class.java)
+                        ?.goToSleep(SystemClock.uptimeMillis())
+                    return true
+                }
+            },
+        )
+    }
 
     private val wallpaperColorsListener =
         object : WallpaperManager.OnColorsChangedListener {
@@ -133,6 +151,7 @@ class DesktopWallpaperActivity : FragmentActivity() {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val doubleTapHandled = gestureDetector.onTouchEvent(event)
         if (
             Flags.changeDisplayFocusOnWallpaperTouch() &&
                 event.actionMasked == MotionEvent.ACTION_DOWN
@@ -143,7 +162,7 @@ class DesktopWallpaperActivity : FragmentActivity() {
             intent.setPackage(packageName)
             sendBroadcast(intent)
         }
-        return super.onTouchEvent(event)
+        return doubleTapHandled || super.onTouchEvent(event)
     }
 
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {

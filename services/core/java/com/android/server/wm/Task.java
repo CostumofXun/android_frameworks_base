@@ -6383,6 +6383,11 @@ class Task extends TaskFragment {
         // task is force hidden, so super.isAlwaysOnTop() is used here to see whether the
         // alwaysOnTop attributes should be updated.
         if (super.isAlwaysOnTop() == alwaysOnTop) {
+            if (!alwaysOnTop) {
+                // Always clear the underlying override even if mWindowingMode is temporarily
+                // FULLSCREEN/UNDEFINED (where WindowConfiguration#isAlwaysOnTop() returns false).
+                super.setAlwaysOnTop(false);
+            }
             return;
         }
         super.setAlwaysOnTop(alwaysOnTop);
