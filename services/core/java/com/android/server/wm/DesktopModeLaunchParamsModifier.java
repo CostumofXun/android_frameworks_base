@@ -54,6 +54,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
     private static final String ACTION_DRAG_DROP_VIEW =
             "org.chromium.chrome.browser.dragdrop.action.VIEW";
+    private static final String CATEGORY_STANDALONE_FREEFORM =
+            "com.libremobileos.sidebar.category.STANDALONE_FREEFORM";
 
     @NonNull
     private final Context mContext;
@@ -120,8 +122,9 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
         final boolean inDesktopMode = suggestedDisplayArea.inFreeformWindowingMode()
                 || suggestedDisplayArea.getTopMostVisibleFreeformActivity() != null;
         appendLog("inDesktopMode=" + inDesktopMode);
+        final boolean isStandaloneFreeform = isStandaloneFreeformLaunch(task, activity, request);
         if (task == null && (isRequestingFreeformWindowMode(null, options) || inDesktopMode)) {
-            if (activity != null) {
+            if (activity != null && !isStandaloneFreeform) {
                 if (mDesktopModeCompatPolicy.isTopActivityExemptFromDesktopWindowing(
                         activity.mActivityComponent, activity.isNoDisplay(),
                         !activity.occludesParent(), /* numActivities */ 1, activity.mUserId,
@@ -194,7 +197,7 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
         final ActivityRecord targetActivity = activity != null ? activity
                 : task.getTopMostActivity();
 
-        if (targetActivity != null) {
+        if (targetActivity != null && !isStandaloneFreeform) {
             final boolean isActivityStackTransparent = !task.forAllActivities(r ->
                     (r.occludesParent())) && !targetActivity.occludesParent();
             final AtomicInteger numActivities = new AtomicInteger(1);
@@ -364,8 +367,24 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
         //  if there are not visible freeform tasks but a freeform activity is now launching, it
         //  will force the device into desktop mode.
         final Task visibleFreeformTask = task.getDisplayContent().getTask(
-                t -> t.inFreeformWindowingMode() && t.isVisibleRequested());
+                t -> t.inFreeformWindowingMode() && t.isVisibleRequested() && !t.isAlwaysOnTop());
         return visibleFreeformTask != null;
+    }
+
+    private static boolean isStandaloneFreeformLaunch(
+            @Nullable Task task,
+            @Nullable ActivityRecord activity,
+            @Nullable ActivityStarter.Request request) {
+        if (request != null && request.intent != null
+                && request.intent.hasCategory(CATEGORY_STANDALONE_FREEFORM)) {
+            return true;
+        }
+        if (activity != null && activity.intent != null
+                && activity.intent.hasCategory(CATEGORY_STANDALONE_FREEFORM)) {
+            return true;
+        }
+        return task != null && task.getBaseIntent() != null
+                && task.getBaseIntent().hasCategory(CATEGORY_STANDALONE_FREEFORM);
     }
 
     /**

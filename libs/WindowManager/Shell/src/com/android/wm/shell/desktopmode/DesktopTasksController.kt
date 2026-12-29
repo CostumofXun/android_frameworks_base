@@ -3954,7 +3954,13 @@ class DesktopTasksController(
                 TransitionUtil.isClosingType(request.type) ->
                     handleTaskClosing(triggerTask, transition, request.type)
                 // Check if the top task shouldn't be allowed to enter desktop mode
-                isIncompatibleTask(triggerTask) ->
+                isIncompatibleTask(triggerTask) &&
+                    !(
+                        !userRepositories
+                            .getProfile(triggerTask.userId)
+                            .isAnyDeskActive(triggerTask.displayId) &&
+                            isStandaloneFreeformTask(triggerTask)
+                    ) ->
                     handleIncompatibleTaskLaunch(triggerTask, transition)
                 // Check if a desktop task was requested to enter/exit fullscreen from the client.
                 desktopFullscreenRequestHandler.shouldHandleRequest(request) ->
@@ -4350,10 +4356,14 @@ class DesktopTasksController(
         }
         if (
             !userRepositories.getProfile(task.userId).isAnyDeskActive(task.displayId) &&
-                task.baseIntent?.getBooleanExtra(EXTRA_STANDALONE_FREEFORM, false) == true
+                isStandaloneFreeformTask(task)
         ) {
-            logV("skip standalone freeform taskId=%d from sidebar", task.taskId)
-            return null
+            logV("floating standalone freeform taskId=%d from sidebar (alwaysOnTop)", task.taskId)
+            val wct = WindowContainerTransaction()
+            wct.setWindowingMode(task.token, WINDOWING_MODE_FREEFORM)
+            wct.setAlwaysOnTop(task.token, true)
+            wct.reorder(task.token, /* onTop= */ true)
+            return wct
         }
         return handleFreeformTaskPlacement(
             task = task,
@@ -7427,6 +7437,12 @@ class DesktopTasksController(
         private const val SETTING_DESKTOP_MODE_ENABLED = "desktop_mode_enabled"
         private const val EXTRA_STANDALONE_FREEFORM =
             "com.libremobileos.sidebar.STANDALONE_FREEFORM"
+        private const val CATEGORY_STANDALONE_FREEFORM =
+            "com.libremobileos.sidebar.category.STANDALONE_FREEFORM"
+
+        private fun isStandaloneFreeformTask(task: RunningTaskInfo): Boolean =
+            task.baseIntent?.hasCategory(CATEGORY_STANDALONE_FREEFORM) == true ||
+                task.baseIntent?.getBooleanExtra(EXTRA_STANDALONE_FREEFORM, false) == true
 
         private fun DesktopTaskToFrontReason.toUnminimizeReason(): UnminimizeReason =
             when (this) {
