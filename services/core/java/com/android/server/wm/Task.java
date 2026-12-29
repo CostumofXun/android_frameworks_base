@@ -2466,8 +2466,8 @@ class Task extends TaskFragment {
         // by policy, make sure the window remains within parent somewhere
         final float density =
                 ((float) newParentConfig.densityDpi) / DisplayMetrics.DENSITY_DEFAULT;
-        final Rect parentBounds =
-                new Rect(newParentConfig.windowConfiguration.getBounds());
+        final Rect displayBounds = new Rect(newParentConfig.windowConfiguration.getBounds());
+        final Rect parentBounds = new Rect(displayBounds);
         final DisplayContent display = getDisplayContent();
         if (display != null) {
             // If a freeform window moves below system bar, there is no way to move it again
@@ -2478,14 +2478,43 @@ class Task extends TaskFragment {
             parentBounds.intersect(stableBounds);
         }
 
+        final boolean desktopModePinned = display != null
+                && display.getDisplayId() == DEFAULT_DISPLAY
+                && mAtmService != null && mAtmService.mContext != null
+                && Settings.Secure.getIntForUser(mAtmService.mContext.getContentResolver(),
+                        "desktop_mode_enabled", 0, mUserId) == 1;
+
+        if (desktopModePinned) {
+            // In pinned Desktop Mode the status bar auto-hides for top=0 windows (maximized,
+            // tiled, or dragged to top edge). Clamp oversized rotated bounds to displayBounds
+            // and never shift top=0 down by stable status-bar insets (+42px overflow).
+            if (outBounds.width() > displayBounds.width()) {
+                outBounds.left = displayBounds.left;
+                outBounds.right = displayBounds.right;
+            }
+            if (outBounds.height() > displayBounds.height()) {
+                outBounds.top = displayBounds.top;
+                outBounds.bottom = displayBounds.bottom;
+            }
+        }
+
         fitWithinBounds(outBounds, parentBounds,
                 (int) (density * WindowState.MINIMUM_VISIBLE_WIDTH_IN_DP),
                 (int) (density * WindowState.MINIMUM_VISIBLE_HEIGHT_IN_DP));
 
-        // Prevent to overlap caption with stable insets.
-        final int offsetTop = parentBounds.top - outBounds.top;
+        // Prevent to overlap caption with stable insets (or top display edge in pinned Desktop).
+        final int minTop = desktopModePinned ? displayBounds.top : parentBounds.top;
+        final int offsetTop = minTop - outBounds.top;
         if (offsetTop > 0) {
             outBounds.offset(0, offsetTop);
+        }
+        if (desktopModePinned) {
+            if (outBounds.top == displayBounds.top && outBounds.bottom > displayBounds.bottom) {
+                outBounds.bottom = displayBounds.bottom;
+            }
+            if (outBounds.left == displayBounds.left && outBounds.right > displayBounds.right) {
+                outBounds.right = displayBounds.right;
+            }
         }
     }
 

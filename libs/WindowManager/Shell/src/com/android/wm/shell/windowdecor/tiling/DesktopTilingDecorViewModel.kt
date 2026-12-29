@@ -255,7 +255,7 @@ class DesktopTilingDecorViewModel(
         val displayLayout = displayController.getDisplayLayout(displayId)
         val displayContext = displayController.getDisplayContext(displayId) ?: return Rect()
         val stableBounds = Rect()
-        displayLayout?.getStableBounds(stableBounds)
+        displayLayout?.getStableBoundsForDesktopMode(stableBounds)
         val snapBounds =
             Rect(
                 stableBounds.left +
@@ -277,7 +277,7 @@ class DesktopTilingDecorViewModel(
         val displayLayout = displayController.getDisplayLayout(displayId)
         val displayContext = displayController.getDisplayContext(displayId) ?: return Rect()
         val stableBounds = Rect()
-        displayLayout?.getStableBounds(stableBounds)
+        displayLayout?.getStableBoundsForDesktopMode(stableBounds)
         val snapBounds =
             Rect(
                 stableBounds.left,

@@ -953,7 +953,7 @@ class DesktopTilingWindowDecoration(
         dividerWidth =
             displayContext.resources.getDimensionPixelSize(R.dimen.split_divider_bar_width)
         val stableBounds = Rect()
-        displayLayout.getStableBounds(stableBounds)
+        displayLayout.getStableBoundsForDesktopMode(stableBounds)
         val leftTiledTask = leftTaskResizingHelper
         val rightTiledTask = rightTaskResizingHelper
         val destinationWidth = stableBounds.width() / 2
@@ -982,7 +982,7 @@ class DesktopTilingWindowDecoration(
 
     private fun inflateDividerBounds(displayLayout: DisplayLayout): Rect {
         val stableBounds = Rect()
-        displayLayout.getStableBounds(stableBounds)
+        displayLayout.getStableBoundsForDesktopMode(stableBounds)
 
         val leftDividerBounds = leftTaskResizingHelper?.bounds?.right ?: return Rect()
         val rightDividerBounds = rightTaskResizingHelper?.bounds?.left ?: return Rect()

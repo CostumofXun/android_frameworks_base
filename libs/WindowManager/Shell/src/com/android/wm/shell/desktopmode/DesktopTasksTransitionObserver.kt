@@ -345,13 +345,22 @@ class DesktopTasksTransitionObserver(
                     val boundsRatio =
                         RectF().apply {
                             left =
-                                (bounds.left - stableBounds.left) / stableBounds.width().toFloat()
-                            top = (bounds.top - stableBounds.top) / stableBounds.height().toFloat()
+                                ((bounds.left - stableBounds.left) / stableBounds.width().toFloat())
+                                    .coerceIn(0f, 1f)
+                            top =
+                                ((bounds.top - stableBounds.top) / stableBounds.height().toFloat())
+                                    .coerceIn(0f, 1f)
                             right =
-                                (bounds.right - stableBounds.left) / stableBounds.width().toFloat()
+                                ((bounds.right - stableBounds.left) / stableBounds.width().toFloat())
+                                    .coerceIn(0f, 1f)
                             bottom =
-                                (bounds.bottom - stableBounds.top) / stableBounds.height().toFloat()
+                                ((bounds.bottom - stableBounds.top) /
+                                        stableBounds.height().toFloat())
+                                    .coerceIn(0f, 1f)
                         }
+                    if (boundsRatio.width() < 0.1f || boundsRatio.height() < 0.1f) {
+                        return@forEachLoop
+                    }
                     logV(
                         "Remembered bounds for package=%s is updated as task#%d was resized to " +
                             "%s: boundsRatio=%s",

@@ -17,6 +17,7 @@
 package com.android.server.wm;
 
 import static android.app.WindowConfiguration.ACTIVITY_TYPE_STANDARD;
+import static android.app.WindowConfiguration.ACTIVITY_TYPE_UNDEFINED;
 import static android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM;
 import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
 import static android.app.WindowConfiguration.WINDOWING_MODE_UNDEFINED;
@@ -453,7 +454,14 @@ class DesktopModeLaunchParamsModifier extends DefaultLaunchParamsModifier {
         final ActivityRecord target = activity != null ? activity
                 : (task != null ? task.getTopMostActivity() : null);
         if (target == null) return false;
-        if (target.isNoDisplay() || !target.isActivityTypeStandard()) return true;
+        final int activityType = target.getActivityType() != ACTIVITY_TYPE_UNDEFINED
+                ? target.getActivityType()
+                : (task != null ? task.getActivityType() : ACTIVITY_TYPE_UNDEFINED);
+        if (target.isNoDisplay()
+                || (activityType != ACTIVITY_TYPE_STANDARD
+                        && activityType != ACTIVITY_TYPE_UNDEFINED)) {
+            return true;
+        }
         final ComponentName comp = target.mActivityComponent;
         final String pkg = comp != null ? comp.getPackageName() : null;
         if (pkg == null || "com.android.systemui".equals(pkg)) return true;

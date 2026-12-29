@@ -185,7 +185,7 @@ fun calculateInitialBounds(
  */
 fun calculateMaximizeBounds(displayLayout: DisplayLayout, taskInfo: RunningTaskInfo): Rect {
     val stableBounds = Rect()
-    displayLayout.getStableBounds(stableBounds)
+    displayLayout.getStableBoundsForDesktopMode(stableBounds)
     if (taskInfo.isResizeable) {
         // Expand to top=0 (status bar auto-hides cleanly) while respecting stableBounds.bottom
         // so Always-show taskbar is never covered and auto-hide taskbar still expands full height.
@@ -289,7 +289,7 @@ fun calculateAspectRatio(taskInfo: TaskInfo): Float {
 /** Returns whether the task is maximized. */
 fun isTaskMaximized(taskInfo: RunningTaskInfo, displayLayout: DisplayLayout): Boolean {
     val stableBounds = Rect()
-    displayLayout.getStableBounds(stableBounds)
+    displayLayout.getStableBoundsForDesktopMode(stableBounds)
     val currentTaskBounds = taskInfo.configuration.windowConfiguration.bounds
     return if (taskInfo.isResizeable) {
         isTaskMaximizedBounds(currentTaskBounds, stableBounds, displayLayout)

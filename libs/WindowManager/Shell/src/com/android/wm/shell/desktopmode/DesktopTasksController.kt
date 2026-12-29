@@ -45,6 +45,7 @@ import android.database.ContentObserver
 import android.graphics.Point
 import android.graphics.PointF
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Region
 import android.os.Binder
 import android.os.Bundle
@@ -1120,8 +1121,11 @@ class DesktopTasksController(
         if (!DesktopExperienceFlags.ENABLE_DISPLAY_DISCONNECT_INTERACTION.isTrue) return
         val newDisplayLayout = displayController.getDisplayLayout(displayId) ?: return
         if (oldDisplayLayout == null) return
+        val keepResizingOnDesktopRotation =
+            displayId == DEFAULT_DISPLAY && isDesktopModeSettingEnabled(userRepositories.current.userId)
         if (
-            Flags.desktopOverviewRotationTaskResizeBugfix() &&
+            !keepResizingOnDesktopRotation &&
+                Flags.desktopOverviewRotationTaskResizeBugfix() &&
                 newDisplayLayout.isSameRotatedGeometry(oldDisplayLayout)
         )
             return
@@ -1166,7 +1170,9 @@ class DesktopTasksController(
                 }
             }
         }
-        transitions.startTransition(TRANSIT_CHANGE, wct, null)
+        if (!wct.isEmpty) {
+            transitions.startTransition(TRANSIT_CHANGE, wct, null)
+        }
     }
 
     private fun handleProjectedModeDisconnect(
@@ -2824,14 +2830,29 @@ class DesktopTasksController(
             )
             return null
         }
-        val ratio = repository.getRememberedBoundsRatio(packageName) ?: return null
+        val rawRatio = repository.getRememberedBoundsRatio(packageName) ?: return null
+        val ratio =
+            RectF(
+                rawRatio.left.coerceIn(0f, 1f),
+                rawRatio.top.coerceIn(0f, 1f),
+                rawRatio.right.coerceIn(0f, 1f),
+                rawRatio.bottom.coerceIn(0f, 1f),
+            )
+        if (ratio.width() < 0.1f || ratio.height() < 0.1f) {
+            return null
+        }
         logV(
-            "calculateRememberedBounds: Use ratio=%s for %s (task#%d)",
+            "calculateRememberedBounds: Use ratio=%s (raw=%s) for %s (task#%d)",
             ratio,
+            rawRatio,
             packageName,
             taskInfo?.taskId,
         )
         val stableBounds = Rect().also { displayLayout.getStableBoundsForDesktopMode(it) }
+        if (ratio.left <= 0f && ratio.top <= 0f && ratio.right >= 1f && ratio.bottom >= 1f) {
+            // Reopen previously maximized windows flush at top=0 above the taskbar.
+            return Rect(stableBounds.left, 0, stableBounds.right, stableBounds.bottom)
+        }
         return Rect().apply {
             left = (stableBounds.left + stableBounds.width() * ratio.left).toInt()
             top = (stableBounds.top + stableBounds.height() * ratio.top).toInt()
@@ -3201,7 +3222,7 @@ class DesktopTasksController(
             // If the task's pre-maximize stable bounds were saved and aren't stuck at maximized
             // dimensions, toggle the task to those bounds. Otherwise, use the default bounds.
             val stableBounds = Rect()
-            displayLayout.getStableBounds(stableBounds)
+            displayLayout.getStableBoundsForDesktopMode(stableBounds)
             val taskBoundsBeforeMaximize =
                 repository.removeBoundsBeforeSnapOrMaximize(taskInfo.taskId)
             if (
@@ -3291,7 +3312,7 @@ class DesktopTasksController(
 
     fun isMaximizedToStableBoundsEdges(displayId: Int, taskBounds: Rect): Boolean {
         val displayLayout = displayController.getDisplayLayout(displayId) ?: return false
-        val stableBounds = Rect().also { displayLayout.getStableBounds(it) }
+        val stableBounds = Rect().also { displayLayout.getStableBoundsForDesktopMode(it) }
         return isTaskBoundsEqual(taskBounds, stableBounds)
     }
 
@@ -3581,7 +3602,7 @@ class DesktopTasksController(
     private fun getSnapBounds(displayId: Int, position: SnapPosition): Rect {
         val displayLayout = displayController.getDisplayLayout(displayId) ?: return Rect()
 
-        val stableBounds = Rect().also { displayLayout.getStableBounds(it) }
+        val stableBounds = Rect().also { displayLayout.getStableBoundsForDesktopMode(it) }
 
         val destinationWidth = stableBounds.width() / 2
         return when (position) {
@@ -5307,14 +5328,14 @@ class DesktopTasksController(
             }
         val sourceStableBounds = Rect()
         val destStableBounds = Rect()
-        sourceLayout.getStableBounds(sourceStableBounds)
-        destLayout.getStableBounds(destStableBounds)
+        sourceLayout.getStableBoundsForDesktopMode(sourceStableBounds)
+        destLayout.getStableBoundsForDesktopMode(destStableBounds)
         val boundsWithinDisplay =
             if (taskTilingState == DesktopTaskTilingState.LEFT) {
                 val dividerBounds = updatedDividerBounds ?: snapController.getDividerBounds(deskId)
                 Rect(
                     destStableBounds.left,
-                    destStableBounds.top,
+                    0,
                     dividerBounds.left,
                     destStableBounds.bottom,
                 )
@@ -5322,7 +5343,7 @@ class DesktopTasksController(
                 val dividerBounds = updatedDividerBounds ?: snapController.getDividerBounds(deskId)
                 Rect(
                     dividerBounds.right,
-                    destStableBounds.top,
+                    0,
                     destStableBounds.right,
                     destStableBounds.bottom,
                 )
@@ -6400,7 +6421,7 @@ class DesktopTasksController(
                 // Inside pinned Desktop Mode, keep split screen inside the desk via half-screen
                 // tiling (toggle LEFT <-> RIGHT) instead of exiting into Android split-select.
                 val displayLayout = displayController.getDisplayLayout(taskInfo.displayId)
-                val stableBounds = Rect().also { displayLayout?.getStableBounds(it) }
+                val stableBounds = Rect().also { displayLayout?.getStableBoundsForDesktopMode(it) }
                 val currentBounds = taskInfo.configuration.windowConfiguration.bounds
                 val isCurrentlyLeft =
                     !stableBounds.isEmpty &&
@@ -7358,9 +7379,15 @@ class DesktopTasksController(
         val displayLayout = displayController.getDisplayLayout(displayId) ?: return
         val displayCtx = displayController.getDisplayContext(displayId) ?: context
         val density = displayCtx.resources.displayMetrics.density
-        val stripHeightPx = (60f * density).toInt()
         val displayHeight = displayLayout.height()
-        val taskbarTop = displayHeight - stripHeightPx
+        val desktopStableBounds = Rect().also { displayLayout.getStableBoundsForDesktopMode(it) }
+        val taskbarHeightPx = (56f * density).toInt()
+        val taskbarTop =
+            if (desktopStableBounds.bottom < displayHeight) {
+                desktopStableBounds.bottom
+            } else {
+                displayHeight - taskbarHeightPx
+            }
         val statusBarHeightPx = SystemBarUtils.getStatusBarHeight(displayCtx)
         val statusBarTopThresholdPx = statusBarHeightPx + (4f * density).toInt()
         var overlapped = false
